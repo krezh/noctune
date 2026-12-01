@@ -252,10 +252,11 @@ func TestTemplatesParseAndExecute(t *testing.T) {
 			Queue:          []*player.Track{track},
 		},
 		History: HistoryView{
-			Total: 1,
-			Order: "asc",
-			Day:   "2026-11-30",
-			Strip: []HistoryStripDay{{Key: "2026-11-30", Initial: "M", Date: 30, Count: 1, Height: 30, Active: true}},
+			Total:      1,
+			Order:      "asc",
+			Day:        "2026-11-30",
+			Strip:      []HistoryStripDay{{Key: "2026-11-30", Initial: "M", Date: 30, Count: 1, Height: 22, Active: true, Week: true}},
+			StripStart: "17 Nov",
 			Items: []HistoryItem{{
 				Head:  &HistoryDay{Key: "2026-11-30", Label: "Yesterday · Mon 30 Nov", Count: 1},
 				Entry: player.HistoryEntry{Sequence: 1, Track: &player.Track{ID: "h1", Title: "Past Track", Artist: "Old Artist"}},
@@ -356,7 +357,9 @@ func TestTemplatesParseAndExecute(t *testing.T) {
 		"Yesterday · Mon 30 Nov",
 		`<time class="t played-at"`,
 		">21:42</time>",
-		`class="day active"`,
+		`class="day active wk" data-key="d2026-11-30"`,
+		`<i style="height:22px"></i>`,
+		`<span class="lab" aria-hidden="true">17 Nov</span>`,
 		`aria-checked="true" hx-get="/g/123/history/view?day=2026-11-30&order=asc"`,
 	} {
 		if !strings.Contains(historyHTML, want) {

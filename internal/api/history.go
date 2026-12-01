@@ -13,7 +13,7 @@ import (
 const (
 	tzCookie         = "noctune_tz"
 	historyStripDays = 14
-	historyBarHeight = 26
+	historyBarHeight = 22
 	historyDayLayout = "2006-01-02"
 )
 
@@ -34,6 +34,7 @@ type HistoryStripDay struct {
 	Height  int
 	Today   bool
 	Active  bool
+	Week    bool
 	Title   string
 }
 
@@ -56,6 +57,7 @@ type HistoryView struct {
 	DayLabel   string
 	Order      string
 	Strip      []HistoryStripDay
+	StripStart string
 	Items      []HistoryItem
 	NextCursor int64
 	LastDay    string
@@ -215,9 +217,11 @@ func buildHistoryView(gp *player.GuildPlayer, req historyRequest, now time.Time)
 				Count:   n,
 				Today:   back == 0,
 				Active:  key == req.day,
+				Week:    day.Weekday() == time.Monday && back < historyStripDays-1,
 				Title:   fmt.Sprintf("%s — %d %s", dayLabel(day, today), n, plays),
 			})
 		}
+		view.StripStart = today.AddDate(0, 0, -(historyStripDays - 1)).Format("2 Jan")
 		for i := range strip {
 			if strip[i].Count == 0 {
 				strip[i].Height = 2

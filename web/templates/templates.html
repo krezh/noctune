@@ -382,19 +382,21 @@
 <section id="history-container" class="hist" aria-label="History" hx-swap-oob="true" data-day="{{.History.Day}}" data-order="{{.History.Order}}" data-source="{{if .History.Live}}sse{{else}}request{{end}}" data-view-url="/g/{{.GuildID}}/history/view">
   <div class="hh">
     <h2>History<span>{{.History.Total}}</span></h2>
-    {{if .History.Strip}}
-    <div class="days" role="group" aria-label="Plays per day, last 14 days">
-      {{range .History.Strip}}
-      <button type="button" class="day{{if .Active}} active{{end}}{{if .Today}} today{{end}}" title="{{.Title}}" aria-label="{{.Title}}" aria-pressed="{{.Active}}" style="height:{{.Height}}px"{{if not .Count}} disabled{{end}}
-              hx-get="/g/{{$.GuildID}}/history/view?day={{if not .Active}}{{.Key}}{{end}}&order={{$.History.Order}}" hx-swap="none"></button>
-      {{end}}
-    </div>
-    {{end}}
     <div class="tg" role="radiogroup" aria-label="Sort">
       <span class="knob"></span>
       <button type="button" role="radio" aria-checked="{{eq .History.Order "desc"}}" hx-get="/g/{{.GuildID}}/history/view?day={{.History.Day}}&order=desc" hx-swap="none">Newest</button>
       <button type="button" role="radio" aria-checked="{{eq .History.Order "asc"}}" hx-get="/g/{{.GuildID}}/history/view?day={{.History.Day}}&order=asc" hx-swap="none">Oldest</button>
     </div>
+    {{if .History.Strip}}
+    <div class="days" role="group" aria-label="Plays per day, last 14 days">
+      <span class="lab" aria-hidden="true">{{.History.StripStart}}</span>
+      {{range .History.Strip}}
+      <button type="button" class="day{{if .Active}} active{{end}}{{if .Today}} today{{end}}{{if .Week}} wk{{end}}" data-key="d{{.Key}}" title="{{.Title}}" aria-label="{{.Title}}" aria-pressed="{{.Active}}"{{if not .Count}} disabled{{end}}
+              hx-get="/g/{{$.GuildID}}/history/view?day={{if not .Active}}{{.Key}}{{end}}&order={{$.History.Order}}" hx-swap="none"><i style="height:{{.Height}}px"></i></button>
+      {{end}}
+      <span class="lab r" aria-hidden="true">Today</span>
+    </div>
+    {{end}}
   </div>
   <div class="row colh" aria-hidden="true"><span>Time</span><span></span><span>Title</span><span>Artist</span><span>Requested by</span><span class="r">Length</span></div>
   <div class="hl fade" data-scroll-key="history">

@@ -84,7 +84,24 @@
   }
   document.addEventListener("scroll", function (e) {
     if (e.target.classList && e.target.classList.contains("fade")) updateFade(e.target);
+    markPinnedDay();
   }, true);
+
+  // --- History: the day strip lights the day whose heading is pinned at
+  // the top of the list. ---
+  function markPinnedDay() {
+    var c = document.getElementById("history-container");
+    if (!c) return;
+    var hl = c.querySelector(".hl");
+    var heads = c.querySelectorAll(".dayhead");
+    if (!hl || !heads.length) return;
+    var top = Math.max(hl.getBoundingClientRect().top, 0) + 1;
+    var cur = heads[0];
+    heads.forEach(function (h) { if (h.getBoundingClientRect().top < top + h.offsetHeight / 2) cur = h; });
+    c.querySelectorAll(".days .day").forEach(function (d) {
+      d.classList.toggle("cur", d.dataset.key === cur.dataset.key);
+    });
+  }
   window.addEventListener("resize", updateFades);
 
   var savedScroll = {};
@@ -574,6 +591,7 @@
     var hist = root.id === "history-container" ? root : root.querySelector("#history-container");
     if (hist) markHistory(hist);
     updateFades();
+    markPinnedDay();
   });
 
   document.addEventListener("DOMContentLoaded", function () {

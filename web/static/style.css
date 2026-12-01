@@ -763,23 +763,49 @@ input[type=text]:focus, input[type=number]:focus, input[type=password]:focus, se
 
 /* --- History --- */
 .hist { display: flex; flex-direction: column; min-height: 0; flex: 1; container-type: inline-size; }
-.hh { display: flex; align-items: center; gap: 10px; padding: 14px 20px 10px; }
+.hh { position: relative; display: flex; align-items: center; gap: 10px; padding: 14px 20px 10px; }
 .hh > * { flex: none; }
 .hh h2 { font-size: 14px; margin: 0 auto 0 0; font-weight: 700; }
 .hh h2 span, .qh h2 span { color: var(--moon-dim); font: 12px var(--font-mono); margin-left: 6px; }
-.hh .days { display: flex; gap: 3px; align-items: flex-end; justify-content: flex-end; height: 26px; flex: 0 1 auto; overflow: hidden; }
+/* The strip sits on the first day heading's line, opposite its date. */
+.hh .days {
+  position: absolute;
+  right: 20px;
+  top: calc(100% - 10px);
+  z-index: 3;
+  display: flex;
+  gap: 3px;
+  align-items: flex-end;
+  height: 41px;
+  padding-bottom: 9px;
+}
+@container (min-width: 860px) {
+  .hh .days { top: calc(100% + 12px); }
+}
 .days .day {
-  width: 9px;
-  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 100%;
   padding: 0;
   border: 0;
-  background: var(--border);
+  background: none;
+}
+.days .day.wk { margin-left: 5px; }
+.days .day i {
+  display: block;
+  width: 9px;
+  background: #333;
   transform-origin: bottom;
   animation: bar-grow 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+  transition: background-color 0.15s;
 }
-.days .day:hover { background: var(--moon-dim); border: 0; }
-.days .day.active { background: var(--amber); }
+.days .day:hover { background: none; border: 0; }
+.days .day:hover i, .days .day.cur i { background: var(--moon-dim); }
+.days .day.active i { background: var(--amber); }
 .days .day:disabled { cursor: default; opacity: 0.6; }
+.days .lab { font: 600 11px/1 var(--font-mono); color: var(--moon-dim); text-transform: uppercase; white-space: nowrap; padding: 0 5px; }
+.days .lab.r { color: var(--amber); }
 @keyframes bar-grow { from { transform: scaleY(0); } to { transform: none; } }
 
 .hl { overflow: auto; flex: 1; min-height: 0; }
@@ -868,7 +894,7 @@ input[type=text]:focus, input[type=number]:focus, input[type=password]:focus, se
 }
 
 .history-list > li { animation: list-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(min(var(--i, 0), 8) * 0.03s); }
-.history-list > li.no-anim, .same-view .days .day { animation: none; }
+.history-list > li.no-anim, .same-view .days .day i { animation: none; }
 @keyframes list-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 /* --- Queue --- */
@@ -957,7 +983,7 @@ input[type=text]:focus, input[type=number]:focus, input[type=password]:focus, se
 html.queue-reordering, html.queue-reordering * { cursor: grabbing !important; user-select: none; }
 @keyframes queue-in { from { opacity: 0; transform: translateX(8px) scale(0.98); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .qi, .history-list > li, .days .day { animation: none; transition: none; }
+  .qi, .history-list > li, .days .day i { animation: none; transition: none; }
 }
 .empty-q { margin: 16px; padding: 24px 16px; border: 1px dashed var(--border); color: var(--moon-dim); font-size: 13px; text-align: center; }
 .qf { border-top: 1px solid var(--border); padding: 10px 16px; display: flex; gap: 8px; }
