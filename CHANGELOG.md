@@ -7,6 +7,13 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.3.4](https://github.com/krezh/noctune/compare/0.3.3...0.3.4) (2026-12-01)
+
+
+### Features
+
+* **web:** redesign the guild page with seeking, live listeners and a three-column layout ([8f39934](https://github.com/krezh/noctune/commit/8f399348adfcb34d3e0996aaf166609ccb551558))
+
 ## [0.3.3](https://github.com/krezh/noctune/compare/0.3.2...0.3.3) (2026-12-01)
 
 
