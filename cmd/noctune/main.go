@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/krezh/noctune/internal/api"
 	"github.com/krezh/noctune/internal/bot"

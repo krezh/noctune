@@ -245,10 +245,18 @@ func TestTemplatesParseAndExecute(t *testing.T) {
 			Current:        track,
 			Queue:          []*player.Track{track},
 		},
-		History: player.HistoryPage{
-			Entries:    []player.HistoryEntry{{Sequence: 1, Track: &player.Track{ID: "h1", Title: "Past Track", Artist: "Old Artist"}}},
-			Total:      1,
+		History: HistoryView{
+			Total: 1,
+			Order: "asc",
+			Day:   "2026-11-30",
+			Strip: []HistoryStripDay{{Key: "2026-11-30", Initial: "M", Date: 30, Count: 1, Height: 30, Active: true}},
+			Items: []HistoryItem{{
+				Head:  &HistoryDay{Key: "2026-11-30", Label: "Yesterday · Mon 30 Nov", Count: 1},
+				Entry: player.HistoryEntry{Sequence: 1, Track: &player.Track{ID: "h1", Title: "Past Track", Artist: "Old Artist"}},
+				Time:  "21:42",
+			}},
 			NextCursor: 1,
+			LastDay:    "2026-11-30",
 		},
 	}
 	loggedInSession := &SessionView{Username: "someone", AvatarURL: "https://example.com/a.png"}
@@ -336,7 +344,36 @@ func TestTemplatesParseAndExecute(t *testing.T) {
 		t.Fatalf("render panel-history: %v", err)
 	}
 	historyHTML := historyBuf.String()
-	if !strings.Contains(historyHTML, "History (1)") || !strings.Contains(historyHTML, "/g/123/history?before=1") {
-		t.Errorf("panel-history output missing count or pagination link, got: %s", historyHTML)
+	for _, want := range []string{
+		"History (1)",
+		"/g/123/history?cursor=1&day=2026-11-30&order=asc&last=2026-11-30",
+		"Yesterday · Mon 30 Nov",
+		`<time class="played-at"`,
+		">21:42</time>",
+		`class="day active"`,
+		`class="filter-chip"`,
+	} {
+		if !strings.Contains(historyHTML, want) {
+			t.Errorf("panel-history output missing %q, got: %s", want, historyHTML)
+		}
+	}
+}
+
+func TestDayLabel(t *testing.T) {
+	loc := time.FixedZone("test", 3600)
+	today := time.Date(2026, 12, 1, 0, 0, 0, 0, loc)
+	cases := []struct {
+		day  time.Time
+		want string
+	}{
+		{today, "Today · Tue 1 Dec"},
+		{today.AddDate(0, 0, -1), "Yesterday · Mon 30 Nov"},
+		{today.AddDate(0, 0, -3), "Sat 28 Nov"},
+		{time.Date(2025, 12, 31, 0, 0, 0, 0, loc), "Wed 31 Dec 2025"},
+	}
+	for _, tc := range cases {
+		if got := dayLabel(tc.day, today); got != tc.want {
+			t.Errorf("dayLabel(%s) = %q, want %q", tc.day.Format("2006-01-02"), got, tc.want)
+		}
 	}
 }

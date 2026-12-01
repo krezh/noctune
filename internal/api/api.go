@@ -219,7 +219,7 @@ type PanelData struct {
 	Channels []ChannelView
 	State    player.State
 	Progress ProgressView
-	History  player.HistoryPage
+	History  HistoryView
 	// ShowChannelPicker is true for sessions with no Discord identity to
 	// resolve a "my channel" from (Trusted WEB_AUTH_TOKEN logins, or no
 	// auth configured at all) — they get the old dropdown-of-any-channel
@@ -415,6 +415,7 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /g/{guildID}", srv.requireAuth(srv.requireGuildAccess(srv.handleGuildPage)))
 	mux.HandleFunc("GET /g/{guildID}/events", srv.requireAuth(srv.requireGuildAccess(srv.handleEvents)))
 	mux.HandleFunc("GET /g/{guildID}/history", srv.requireAuth(srv.requireGuildAccess(srv.handleHistoryPage)))
+	mux.HandleFunc("GET /g/{guildID}/history/view", srv.requireAuth(srv.requireGuildAccess(srv.handleHistoryView)))
 	post("/g/{guildID}/join", srv.requireAuth(srv.requireGuildAccess(srv.handleJoin)))
 	post("/g/{guildID}/leave", srv.requireAuth(srv.requireGuildAccess(srv.requireVoicePresence(srv.handleLeave))))
 	post("/g/{guildID}/play", srv.requireAuth(srv.requireGuildAccess(srv.handlePlay)))
@@ -698,7 +699,7 @@ func (srv *Server) handleGuildPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	pd, err := srv.panelData(guildID, g, showChannelPicker(sessionFromContext(r.Context())))
+	pd, err := srv.panelData(guildID, g, showChannelPicker(sessionFromContext(r.Context())), historyLocation(r))
 	if err != nil {
 		http.Error(w, "server is shutting down", http.StatusServiceUnavailable)
 		return
@@ -760,6 +761,7 @@ func (srv *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// Captured once per connection: a session doesn't change identity
 	// mid-stream, so which join control to render doesn't either.
 	showPicker := showChannelPicker(sessionFromContext(r.Context()))
+	loc := historyLocation(r)
 
 	// Only re-render each fragment when something it actually shows has
 	// changed. Queuing/removing/reordering tracks only ever touches
@@ -797,11 +799,12 @@ func (srv *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if historySectionChanged(prev, st) {
-			history, err := gp.History(0, historyPageSize)
+			history, err := buildHistoryView(gp, historyRequest{loc: loc, order: "desc"}, time.Now())
 			if err != nil {
 				log.Printf("noctune: query history for SSE: %v", err)
 				return
 			}
+			history.Live = true
 			pd.History = history
 			if err := srv.tmpl.ExecuteTemplate(&buf, "panel-history", pd); err != nil {
 				log.Printf("noctune: render sse history panel: %v", err)
@@ -1091,27 +1094,6 @@ func (srv *Server) handleQueueReorder(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (srv *Server) handleHistoryPage(w http.ResponseWriter, r *http.Request) {
-	before, err := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	if err != nil || before <= 0 {
-		http.Error(w, "invalid history cursor", http.StatusBadRequest)
-		return
-	}
-	gp, ok := srv.requestPlayer(w, r.PathValue("guildID"))
-	if !ok {
-		return
-	}
-	history, err := gp.History(before, historyPageSize)
-	if err != nil {
-		http.Error(w, "load history", http.StatusInternalServerError)
-		return
-	}
-	srv.render(w, "history-items", PanelData{
-		GuildID: r.PathValue("guildID"),
-		History: history,
-	})
-}
-
 func (srv *Server) handleHistoryRequeue(w http.ResponseWriter, r *http.Request) {
 	gp, ok := srv.requestPlayer(w, r.PathValue("guildID"))
 	if !ok {
@@ -1135,13 +1117,13 @@ func (srv *Server) render(w http.ResponseWriter, name string, data any) {
 	}
 }
 
-func (srv *Server) panelData(guildID string, g discord.CacheGuild, showPicker bool) (PanelData, error) {
+func (srv *Server) panelData(guildID string, g discord.CacheGuild, showPicker bool, loc *time.Location) (PanelData, error) {
 	gp, err := srv.players.Get(guildID)
 	if err != nil {
 		return PanelData{}, err
 	}
 	st := gp.Snapshot()
-	history, err := gp.History(0, historyPageSize)
+	history, err := buildHistoryView(gp, historyRequest{loc: loc, order: "desc"}, time.Now())
 	if err != nil {
 		return PanelData{}, fmt.Errorf("load history: %w", err)
 	}

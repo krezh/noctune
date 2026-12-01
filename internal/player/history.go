@@ -12,13 +12,26 @@ import (
 
 const historyFilename = "history.db"
 
-// HistoryEntry is a persisted track and its pagination cursor.
+// HistoryEntry is a persisted track, when it started playing, and its
+// pagination cursor.
 type HistoryEntry struct {
 	Sequence int64
 	Track    *Track
+	PlayedAt time.Time
 }
 
-// HistoryPage contains one newest-first page and the total guild history size.
+// HistoryQuery selects one page of a guild's history. A zero From or To
+// leaves that end of the time range open. Cursor is the NextCursor of the
+// previous page in the same order, or zero for the first page.
+type HistoryQuery struct {
+	Cursor    int64
+	Limit     int
+	Ascending bool
+	From      time.Time
+	To        time.Time
+}
+
+// HistoryPage contains one page of entries and the total guild history size.
 type HistoryPage struct {
 	Entries    []HistoryEntry
 	Total      int64
@@ -26,7 +39,8 @@ type HistoryPage struct {
 }
 
 type historyStore struct {
-	db *sql.DB
+	db  *sql.DB
+	now func() time.Time
 }
 
 func openHistoryStore(cacheDir string) (*historyStore, error) {
@@ -53,7 +67,7 @@ func openHistoryStore(cacheDir string) (*historyStore, error) {
 		return nil, fmt.Errorf("open history database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	store := &historyStore{db: db}
+	store := &historyStore{db: db, now: time.Now}
 	if err := store.initialize(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -84,6 +98,8 @@ func (s *historyStore) initialize() error {
 		) STRICT`,
 		`CREATE INDEX IF NOT EXISTS playback_history_guild_sequence
 			ON playback_history (guild_id, sequence DESC)`,
+		`CREATE INDEX IF NOT EXISTS playback_history_guild_played_at
+			ON playback_history (guild_id, played_at_ms)`,
 		`CREATE TABLE IF NOT EXISTS guild_state (
 			guild_id TEXT PRIMARY KEY,
 			state TEXT NOT NULL,
@@ -138,7 +154,7 @@ func (s *historyStore) append(guildID string, track *Track) error {
 		string(track.Source),
 		track.RequestedBy,
 		track.RequestedByAvatarURL,
-		time.Now().UnixMilli(),
+		s.now().UnixMilli(),
 	)
 	if err != nil {
 		return fmt.Errorf("insert history: %w", err)
@@ -146,11 +162,14 @@ func (s *historyStore) append(guildID string, track *Track) error {
 	return nil
 }
 
-func (s *historyStore) page(guildID string, before int64, limit int) (HistoryPage, error) {
-	if limit <= 0 {
+const historyColumns = `sequence, track_id, title, artist, album, artwork_url, duration_ns,
+	watch_url, source_url, source, requested_by, requested_by_avatar_url, played_at_ms`
+
+func (s *historyStore) page(guildID string, q HistoryQuery) (HistoryPage, error) {
+	if q.Limit <= 0 {
 		return HistoryPage{}, fmt.Errorf("history page limit must be greater than zero")
 	}
-	limit = min(limit, 200)
+	limit := min(q.Limit, 200)
 
 	var page HistoryPage
 	if err := s.db.QueryRow(
@@ -160,28 +179,34 @@ func (s *historyStore) page(guildID string, before int64, limit int) (HistoryPag
 		return HistoryPage{}, fmt.Errorf("count history: %w", err)
 	}
 
-	query := `
-		SELECT sequence, track_id, title, artist, album, artwork_url, duration_ns,
-			watch_url, source_url, source, requested_by, requested_by_avatar_url
-		FROM playback_history
-		WHERE guild_id = ?
-		ORDER BY sequence DESC
-		LIMIT ?
-	`
-	args := []any{guildID, limit + 1}
-	if before > 0 {
-		query = `
-			SELECT sequence, track_id, title, artist, album, artwork_url, duration_ns,
-				watch_url, source_url, source, requested_by, requested_by_avatar_url
-			FROM playback_history
-			WHERE guild_id = ? AND sequence < ?
-			ORDER BY sequence DESC
-			LIMIT ?
-		`
-		args = []any{guildID, before, limit + 1}
+	where := "guild_id = ?"
+	args := []any{guildID}
+	order := "DESC"
+	if q.Ascending {
+		order = "ASC"
 	}
+	if q.Cursor > 0 {
+		if q.Ascending {
+			where += " AND sequence > ?"
+		} else {
+			where += " AND sequence < ?"
+		}
+		args = append(args, q.Cursor)
+	}
+	if !q.From.IsZero() {
+		where += " AND played_at_ms >= ?"
+		args = append(args, q.From.UnixMilli())
+	}
+	if !q.To.IsZero() {
+		where += " AND played_at_ms < ?"
+		args = append(args, q.To.UnixMilli())
+	}
+	args = append(args, limit+1)
 
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.db.Query(
+		`SELECT `+historyColumns+` FROM playback_history WHERE `+where+` ORDER BY sequence `+order+` LIMIT ?`,
+		args...,
+	)
 	if err != nil {
 		return HistoryPage{}, fmt.Errorf("query history: %w", err)
 	}
@@ -203,10 +228,21 @@ func (s *historyStore) page(guildID string, before int64, limit int) (HistoryPag
 	return page, nil
 }
 
+// count returns how many tracks started playing in [from, to).
+func (s *historyStore) count(guildID string, from, to time.Time) (int64, error) {
+	var n int64
+	if err := s.db.QueryRow(
+		`SELECT COUNT(*) FROM playback_history WHERE guild_id = ? AND played_at_ms >= ? AND played_at_ms < ?`,
+		guildID, from.UnixMilli(), to.UnixMilli(),
+	).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count history range: %w", err)
+	}
+	return n, nil
+}
+
 func (s *historyStore) find(guildID, trackID string) (*Track, error) {
 	row := s.db.QueryRow(`
-		SELECT sequence, track_id, title, artist, album, artwork_url, duration_ns,
-			watch_url, source_url, source, requested_by, requested_by_avatar_url
+		SELECT `+historyColumns+`
 		FROM playback_history
 		WHERE guild_id = ? AND track_id = ?
 		ORDER BY sequence DESC
@@ -231,6 +267,7 @@ func scanHistoryEntry(scanner historyScanner) (HistoryEntry, error) {
 		entry      HistoryEntry
 		durationNS int64
 		source     string
+		playedAtMS int64
 	)
 	entry.Track = &Track{}
 	if err := scanner.Scan(
@@ -246,9 +283,11 @@ func scanHistoryEntry(scanner historyScanner) (HistoryEntry, error) {
 		&source,
 		&entry.Track.RequestedBy,
 		&entry.Track.RequestedByAvatarURL,
+		&playedAtMS,
 	); err != nil {
 		return HistoryEntry{}, err
 	}
+	entry.PlayedAt = time.UnixMilli(playedAtMS)
 	entry.Track.Duration = time.Duration(durationNS)
 	entry.Track.Source = Source(source)
 	return entry, nil

@@ -699,32 +699,123 @@
 {{end}}
 
 {{define "panel-history"}}
-<div id="history-container" hx-swap-oob="true">
+<div id="history-container" hx-swap-oob="true" data-day="{{.History.Day}}" data-order="{{.History.Order}}" data-source="{{if .History.Live}}sse{{else}}request{{end}}" data-view-url="/g/{{.GuildID}}/history/view">
   {{if gt .History.Total 0}}
   <details id="history-section" class="history-section">
     <summary>History ({{.History.Total}})</summary>
+
+    <div class="history-tools">
+      <div class="day-strip" role="group" aria-label="Plays per day, last 14 days">
+        {{range .History.Strip}}
+        <button type="button" class="day{{if .Active}} active{{end}}{{if .Today}} today{{end}}" title="{{.Title}}"{{if not .Count}} disabled{{end}}
+                hx-get="/g/{{$.GuildID}}/history/view?day={{if not .Active}}{{.Key}}{{end}}&order={{$.History.Order}}" hx-swap="none">
+          <span class="col"><span class="bar" style="height:{{.Height}}px"></span></span>
+          <span class="wd">{{.Initial}}</span>
+          <span>{{.Date}}</span>
+        </button>
+        {{end}}
+      </div>
+      <div class="right">
+        {{if .History.Day}}
+        <span class="filter-chip">{{.History.DayLabel}} <button type="button" aria-label="Show all days"
+              hx-get="/g/{{.GuildID}}/history/view?order={{.History.Order}}" hx-swap="none">×</button></span>
+        {{end}}
+        <label class="date-pick" title="Jump to day">
+          <input type="date" name="day" value="{{.History.Day}}" max="{{.History.MaxDate}}" aria-label="Show a specific day"
+                 hx-get="/g/{{.GuildID}}/history/view" hx-trigger="change" hx-vals='{"order": "{{.History.Order}}"}' hx-swap="none">
+        </label>
+        <div class="segmented" role="group" aria-label="Sort">
+          <button type="button" class="{{if eq .History.Order "desc"}}active{{end}}"
+                  hx-get="/g/{{.GuildID}}/history/view?day={{.History.Day}}&order=desc" hx-swap="none">Newest</button>
+          <button type="button" class="{{if eq .History.Order "asc"}}active{{end}}"
+                  hx-get="/g/{{.GuildID}}/history/view?day={{.History.Day}}&order=asc" hx-swap="none">Oldest</button>
+        </div>
+      </div>
+    </div>
+
     <ul class="history-list">
+      {{if .History.Items}}
       {{template "history-items" .}}
+      {{else if .History.Day}}
+      <li class="empty-day">Nothing was played on {{.History.DayLabel}}.</li>
+      {{end}}
     </ul>
   </details>
   <script>
   (function () {
+    var container = document.getElementById('history-container');
     var details = document.getElementById('history-section');
-    if (!details) return;
+    if (!container || !details) return;
     if (window.__noctuneHistoryOpen) details.open = true;
     details.addEventListener('toggle', function () {
       window.__noctuneHistoryOpen = details.open;
     });
+
+    // Rows already on screen in the same view don't replay their entrance
+    // when a new play re-renders the section; a filter or sort change
+    // animates the whole list in.
+    var viewKey = container.dataset.day + '|' + container.dataset.order;
+    var seen = window.__noctuneHistoryView === viewKey ? (window.__noctuneHistorySeen || {}) : {};
+    if (window.__noctuneHistoryView === viewKey) container.classList.add('same-view');
+    var current = {};
+    var list = container.querySelector('.history-list');
+    Array.prototype.forEach.call(list.children, function (li, i) {
+      li.style.setProperty('--i', i);
+      var key = li.dataset.key;
+      if (!key) return;
+      current[key] = true;
+      if (seen[key]) li.classList.add('no-anim');
+    });
+    window.__noctuneHistoryView = viewKey;
+    window.__noctuneHistorySeen = current;
   })();
   </script>
   {{end}}
+  <script>
+  (function () {
+    var container = document.getElementById('history-container');
+    if (!container) return;
+    function viewURL() {
+      return container.dataset.viewUrl + '?day=' + encodeURIComponent(container.dataset.day) + '&order=' + encodeURIComponent(container.dataset.order);
+    }
+
+    // Day grouping and times follow the browser's time zone, which the
+    // server learns from this cookie.
+    var tz = '';
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+    var cookie = document.cookie.split('; ').find(function (c) { return c.indexOf('noctune_tz=') === 0; });
+    var known = cookie ? decodeURIComponent(cookie.slice('noctune_tz='.length)) : '';
+    if (tz && tz !== known) {
+      document.cookie = 'noctune_tz=' + encodeURIComponent(tz) + '; path=/; max-age=31536000; samesite=lax';
+      htmx.ajax('GET', viewURL(), { swap: 'none' });
+    }
+
+    // The SSE stream always renders the unfiltered newest-first view. While
+    // a day filter or the oldest-first order is active, refetch the current
+    // view instead of letting that replace it.
+    if (window.__noctuneHistoryGuard) return;
+    window.__noctuneHistoryGuard = true;
+    document.addEventListener('htmx:oobBeforeSwap', function (e) {
+      if (e.detail.target.id !== 'history-container') return;
+      var incoming = e.detail.fragment.firstElementChild;
+      var live = document.getElementById('history-container');
+      if (!incoming || !live || incoming.dataset.source !== 'sse') return;
+      if (live.dataset.day === '' && live.dataset.order === 'desc') return;
+      e.detail.shouldSwap = false;
+      htmx.ajax('GET', live.dataset.viewUrl + '?day=' + encodeURIComponent(live.dataset.day) + '&order=' + encodeURIComponent(live.dataset.order), { swap: 'none' });
+    });
+  })();
+  </script>
 </div>
 {{end}}
 
 {{define "history-items"}}
-{{range $entry := .History.Entries}}
-{{$t := $entry.Track}}
-<li>
+{{range $item := .History.Items}}
+{{with $item.Head}}
+<li class="day-head{{if .Today}} today{{end}}" data-key="d{{.Key}}">{{.Label}} <span class="count">{{.Count}}</span></li>
+{{end}}
+{{$t := $item.Entry.Track}}
+<li class="row" data-key="s{{$item.Entry.Sequence}}">
   {{if $t.ArtworkURL}}
     <img class="queue-thumb" src="{{$t.ArtworkURL}}" alt="">
   {{else}}
@@ -734,6 +825,7 @@
     <div class="title">{{if $t.URL}}<a draggable="false" href="{{$t.URL}}" target="_blank" rel="noopener noreferrer">{{$t.Title}}</a>{{else}}{{$t.Title}}{{end}}</div>
     <div class="artist">{{$t.Artist}}{{template "requested-by" $t}}</div>
   </span>
+  <time class="played-at" datetime="{{$item.ISO}}" title="{{$item.FullTime}}">{{$item.Time}}</time>
   {{if $t.URL}}
   <a draggable="false" href="{{$t.URL}}" target="_blank" rel="noopener noreferrer" class="icon-btn small" aria-label="Open track link">{{template "icon-link"}}</a>
   {{end}}
@@ -746,7 +838,7 @@
 {{if .History.NextCursor}}
 <li class="history-more">
   <button type="button"
-          hx-get="/g/{{.GuildID}}/history?before={{.History.NextCursor}}"
+          hx-get="/g/{{.GuildID}}/history?cursor={{.History.NextCursor}}&day={{.History.Day}}&order={{.History.Order}}&last={{.History.LastDay}}"
           hx-target="closest li"
           hx-swap="outerHTML">Load more</button>
 </li>

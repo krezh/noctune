@@ -493,9 +493,14 @@ func (gp *GuildPlayer) addHistory(track *Track) {
 	gp.mu.Unlock()
 }
 
-// History returns one newest-first page of this guild's persisted playback history.
-func (gp *GuildPlayer) History(before int64, limit int) (HistoryPage, error) {
-	return gp.historyStore.page(gp.GuildID, before, limit)
+// History returns one page of this guild's persisted playback history.
+func (gp *GuildPlayer) History(q HistoryQuery) (HistoryPage, error) {
+	return gp.historyStore.page(gp.GuildID, q)
+}
+
+// HistoryCount returns how many tracks started playing in [from, to).
+func (gp *GuildPlayer) HistoryCount(from, to time.Time) (int64, error) {
+	return gp.historyStore.count(gp.GuildID, from, to)
 }
 
 // Requeue enqueues a fresh copy of a persisted track for the new requester.
