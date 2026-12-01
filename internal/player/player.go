@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -63,7 +64,9 @@ type Track struct {
 	RequestedBy          string
 	RequestedByAvatarURL string
 
-	startAt time.Duration
+	startAt     time.Duration
+	startPaused bool
+	resumed     bool
 }
 
 func NewTrack(title, artist, album, artworkURL, watchURL, sourceURL string, duration time.Duration, source Source, requestedBy, requestedByAvatarURL string) *Track {
@@ -145,6 +148,7 @@ type GuildPlayer struct {
 	voiceChannelID   string
 	queue            []*Track
 	current          *Track
+	pendingPos       time.Duration
 	historyStore     *historyStore
 	historyVersion   uint64
 	status           Status
@@ -209,6 +213,14 @@ func NewManager(client *bot.Client, resolver StreamResolver, cfg *config.Config)
 }
 
 var errManagerClosed = errors.New("player manager is closed")
+
+// Lookup returns the player for a guild if one has been created.
+func (m *Manager) Lookup(guildID string) (*GuildPlayer, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	gp, ok := m.players[guildID]
+	return gp, ok
+}
 
 // Get returns the player for a guild, creating it unless the manager is closed.
 func (m *Manager) Get(guildID string) (*GuildPlayer, error) {
@@ -612,6 +624,39 @@ func (gp *GuildPlayer) Resume() error {
 	return nil
 }
 
+// Seek restarts the current track at pos. A paused track stays paused.
+func (gp *GuildPlayer) Seek(pos time.Duration) error {
+	gp.mu.Lock()
+	handle := gp.handle
+	track := gp.current
+	if handle == nil || track == nil {
+		gp.mu.Unlock()
+		return fmt.Errorf("nothing is playing")
+	}
+	if track.Duration <= 0 {
+		gp.mu.Unlock()
+		return fmt.Errorf("this track has no known length to seek in")
+	}
+	pos = max(0, min(pos, track.Duration-time.Second))
+	trackCancel := gp.trackCancel
+	gp.handle = nil
+	gp.trackCancel = nil
+	gp.playbackGen++
+	track.startAt = pos
+	track.startPaused = gp.status == StatusPaused
+	track.resumed = true
+	gp.queue = append([]*Track{track}, gp.queue...)
+	gp.status = StatusLoading
+	gp.pendingPos = pos
+	gp.mu.Unlock()
+	if trackCancel != nil {
+		trackCancel()
+	}
+	handle.Stop()
+	gp.notify()
+	return nil
+}
+
 // Stop clears the queue and stops the current track. It does not leave
 // the voice channel; use Leave for that.
 func (gp *GuildPlayer) Stop() error {
@@ -732,6 +777,14 @@ func (gp *GuildPlayer) Remove(id string) error {
 	return nil
 }
 
+// Shuffle randomises the order of the queued tracks.
+func (gp *GuildPlayer) Shuffle() {
+	gp.mu.Lock()
+	rand.Shuffle(len(gp.queue), func(i, j int) { gp.queue[i], gp.queue[j] = gp.queue[j], gp.queue[i] })
+	gp.mu.Unlock()
+	gp.notify()
+}
+
 func (gp *GuildPlayer) Clear() {
 	gp.mu.Lock()
 	gp.queue = nil
@@ -778,7 +831,7 @@ func (gp *GuildPlayer) Snapshot() State {
 	q := make([]*Track, len(gp.queue))
 	copy(q, gp.queue)
 
-	var pos time.Duration
+	pos := gp.pendingPos
 	if gp.handle != nil {
 		pos = gp.handle.Position()
 	}
@@ -815,7 +868,22 @@ func (gp *GuildPlayer) Subscribe() (<-chan State, func()) {
 	return ch, cancel
 }
 
+// Touch pushes the current state to subscribers without persisting it, for
+// changes outside the player that the web GUI shows, such as who is in the
+// voice channel.
+func (gp *GuildPlayer) Touch() {
+	gp.broadcast()
+}
+
 func (gp *GuildPlayer) notify() {
+	gp.broadcast()
+	select {
+	case gp.saveCh <- struct{}{}:
+	default:
+	}
+}
+
+func (gp *GuildPlayer) broadcast() {
 	snap := gp.Snapshot()
 	gp.mu.Lock()
 	defer gp.mu.Unlock()
@@ -829,10 +897,6 @@ func (gp *GuildPlayer) notify() {
 			}
 			ch <- snap
 		}
-	}
-	select {
-	case gp.saveCh <- struct{}{}:
-	default:
 	}
 }
 
@@ -869,6 +933,7 @@ func (gp *GuildPlayer) playbackLoop() {
 		if len(gp.queue) == 0 || voiceConn == nil {
 			gp.status = StatusIdle
 			gp.current = nil
+			gp.pendingPos = 0
 			gp.mu.Unlock()
 			gp.notify()
 			if voiceConn != nil {
@@ -884,8 +949,13 @@ func (gp *GuildPlayer) playbackLoop() {
 		track := gp.queue[0]
 		gp.queue = gp.queue[1:]
 		startAt := track.startAt
+		startPaused := track.startPaused
+		resumed := track.resumed
 		track.startAt = 0
+		track.startPaused = false
+		track.resumed = false
 		gp.current = track
+		gp.pendingPos = startAt
 		gp.status = StatusLoading
 		trackCtx, trackCancel := context.WithCancel(context.Background())
 		gp.trackCancel = trackCancel
@@ -927,10 +997,16 @@ func (gp *GuildPlayer) playbackLoop() {
 			continue
 		}
 		gp.handle = handle
+		gp.pendingPos = 0
 		currentVolume := gp.volume
-		gp.status = StatusPlaying
+		if startPaused {
+			handle.Pause()
+			gp.status = StatusPaused
+		} else {
+			gp.status = StatusPlaying
+		}
 		gp.mu.Unlock()
-		if startAt == 0 {
+		if startAt == 0 && !resumed {
 			gp.addHistory(track)
 		}
 		if currentVolume != volume {

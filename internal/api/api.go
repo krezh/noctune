@@ -35,6 +35,7 @@ import (
 
 	"github.com/disgoorg/disgo/bot"
 	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/snowflake/v2"
 	"golang.org/x/oauth2"
 
@@ -90,6 +91,16 @@ type ChannelView struct {
 	Name string
 }
 
+// ListenerView is someone other than the bot in the bot's voice channel.
+type ListenerView struct {
+	Name      string
+	AvatarURL string
+	Initial   string
+}
+
+// maxListenerAvatars caps how many listener avatars the header shows.
+const maxListenerAvatars = 5
+
 // SessionView is the display-ready projection of a session for
 // templates — nav shows the signed-in user (or just a sign-out link for
 // a Trusted WEB_AUTH_TOKEN session, which has no Discord identity).
@@ -137,6 +148,8 @@ func (srv *Server) renderToast(w http.ResponseWriter, message string) {
 // moving with no polling and no JS-driven width writes.
 type ProgressView struct {
 	Visible         bool
+	Playing         bool
+	Seekable        bool
 	PercentStart    float64
 	PositionSeconds float64
 	TotalSeconds    float64
@@ -180,7 +193,7 @@ func computeProgress(st player.State) ProgressView {
 	if st.Current == nil || st.Current.Duration <= 0 {
 		return ProgressView{}
 	}
-	if st.Status != player.StatusPlaying && st.Status != player.StatusPaused {
+	if st.Status != player.StatusPlaying && st.Status != player.StatusPaused && st.Status != player.StatusLoading {
 		return ProgressView{}
 	}
 	total := st.Current.Duration
@@ -188,6 +201,8 @@ func computeProgress(st player.State) ProgressView {
 	pct := math.Round(float64(pos)/float64(total)*1000) / 10
 	return ProgressView{
 		Visible:         true,
+		Playing:         st.Status == player.StatusPlaying,
+		Seekable:        st.Status == player.StatusPlaying || st.Status == player.StatusPaused,
 		PercentStart:    pct,
 		PositionSeconds: pos.Seconds(),
 		TotalSeconds:    total.Seconds(),
@@ -200,6 +215,37 @@ func formatDuration(d time.Duration) string {
 	total := int(d.Seconds())
 	m, s := total/60, total%60
 	return fmt.Sprintf("%d:%02d", m, s)
+}
+
+// trackLength formats a track's length, or nothing when it isn't known.
+func trackLength(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	return formatDuration(d)
+}
+
+// totalLength formats a sum of track lengths as "1h 50m" or "12m".
+func totalLength(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	mins := int(d.Round(time.Minute).Minutes())
+	if mins < 1 {
+		return "<1m"
+	}
+	if mins < 60 {
+		return fmt.Sprintf("%dm", mins)
+	}
+	return fmt.Sprintf("%dh %dm", mins/60, mins%60)
+}
+
+// initial is the first letter of s, upper-cased, for avatar fallbacks.
+func initial(s string) string {
+	for _, r := range s {
+		return strings.ToUpper(string(r))
+	}
+	return "?"
 }
 
 type BotView struct {
@@ -215,17 +261,36 @@ func newBotView(user discord.User) BotView {
 }
 
 type PanelData struct {
-	GuildID  string
-	Channels []ChannelView
-	State    player.State
-	Progress ProgressView
-	History  HistoryView
+	GuildID   string
+	GuildName string
+	Channels  []ChannelView
+	// VoiceChannelName and Listeners describe the voice channel the bot is
+	// in, for the header.
+	VoiceChannelName string
+	Listeners        []ListenerView
+	State            player.State
+	Progress         ProgressView
+	History          HistoryView
 	// ShowChannelPicker is true for sessions with no Discord identity to
 	// resolve a "my channel" from (Trusted WEB_AUTH_TOKEN logins, or no
 	// auth configured at all) — they get the old dropdown-of-any-channel
 	// Join control. A Discord OAuth session instead gets a single "join
 	// my channel" button; see handleJoin.
 	ShowChannelPicker bool
+}
+
+// QueueTotal is the combined length of the queued tracks.
+func (p PanelData) QueueTotal() string {
+	var total time.Duration
+	for _, t := range p.State.Queue {
+		total += max(t.Duration, 0)
+	}
+	return totalLength(total)
+}
+
+// ShownListeners is the listeners whose avatars fit in the header.
+func (p PanelData) ShownListeners() []ListenerView {
+	return p.Listeners[:min(len(p.Listeners), maxListenerAvatars)]
 }
 
 type Server struct {
@@ -258,11 +323,9 @@ func New(cfg *config.Config, client *bot.Client, players *player.Manager, resolv
 		self = *current
 	}
 
-	tmpl, err := template.New("").Funcs(template.FuncMap{
-		"inc": func(i int) int { return i + 1 },
-	}).ParseFS(web.Templates, "templates/*.html")
+	tmpl, err := parseTemplates()
 	if err != nil {
-		return nil, fmt.Errorf("parse templates: %w", err)
+		return nil, err
 	}
 	searchCtx, searchCancel := context.WithCancel(context.Background())
 	srv := &Server{
@@ -273,6 +336,7 @@ func New(cfg *config.Config, client *bot.Client, players *player.Manager, resolv
 		searchCtx:    searchCtx,
 		searchCancel: searchCancel,
 	}
+	client.AddEventListeners(bot.NewListenerFunc(srv.onVoiceStateUpdate))
 	if cfg.DiscordOAuthEnabled() {
 		srv.oauthCfg = newOAuthConfig(cfg.DiscordClientID, cfg.DiscordClientSecret, cfg.DiscordOAuthRedirectURL)
 		if cfg.WebAuthToken != "" {
@@ -280,6 +344,18 @@ func New(cfg *config.Config, client *bot.Client, players *player.Manager, resolv
 		}
 	}
 	return srv, nil
+}
+
+func parseTemplates() (*template.Template, error) {
+	tmpl, err := template.New("").Funcs(template.FuncMap{
+		"inc":     func(i int) int { return i + 1 },
+		"length":  trackLength,
+		"initial": initial,
+	}).ParseFS(web.Templates, "templates/*.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse templates: %w", err)
+	}
+	return tmpl, nil
 }
 
 type searchJob struct {
@@ -430,6 +506,9 @@ func (srv *Server) Handler() http.Handler {
 	post("/g/{guildID}/queue/play", srv.requireAuth(srv.requireGuildAccess(srv.requireVoicePresence(srv.handleQueuePlayNow))))
 	post("/g/{guildID}/queue/next", srv.requireAuth(srv.requireGuildAccess(srv.requireVoicePresence(srv.handleQueuePlayNext))))
 	post("/g/{guildID}/queue/reorder", srv.requireAuth(srv.requireGuildAccess(srv.requireVoicePresence(srv.handleQueueReorder))))
+	post("/g/{guildID}/seek", srv.requireAuth(srv.requireGuildAccess(srv.requireVoicePresence(srv.handleSeek))))
+	post("/g/{guildID}/queue/shuffle", srv.requireAuth(srv.requireGuildAccess(srv.requireVoicePresence(srv.handleQueueShuffle))))
+	post("/g/{guildID}/queue/clear", srv.requireAuth(srv.requireGuildAccess(srv.requireVoicePresence(srv.handleQueueClear))))
 	post("/g/{guildID}/history/requeue", srv.requireAuth(srv.requireGuildAccess(srv.requireVoicePresence(srv.handleHistoryRequeue))))
 
 	return mux
@@ -738,7 +817,8 @@ func (srv *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if _, ok := srv.client.Caches.Guild(id); !ok {
+	guild, ok := srv.client.Caches.Guild(id)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -771,13 +851,27 @@ func (srv *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// tear down and restart its running progress-bar animation for no
 	// reason — that case instead only touches #now-playing-controls plus
 	// the small #status-volume/#status-loop spans.
-	var prev *player.State
+	var (
+		prev       *player.State
+		prevHeader string
+	)
 
 	send := func(st player.State) {
 		channels := voiceChannels(srv.client, id)
-		pd := PanelData{GuildID: guildID, Channels: channels, State: st, Progress: computeProgress(st), ShowChannelPicker: showPicker}
+		channelName, listeners := srv.voiceInfo(id, st.VoiceChannelID, channels)
+		pd := PanelData{
+			GuildID: guildID, GuildName: guild.Name, Channels: channels, State: st, Progress: computeProgress(st),
+			ShowChannelPicker: showPicker, VoiceChannelName: channelName, Listeners: listeners,
+		}
 
 		var buf bytes.Buffer
+		if header := headerKey(pd); prev == nil || header != prevHeader {
+			if err := srv.tmpl.ExecuteTemplate(&buf, "panel-header", pd); err != nil {
+				log.Printf("noctune: render sse header: %v", err)
+				return
+			}
+			prevHeader = header
+		}
 		if mediaSectionChanged(prev, st) {
 			if err := srv.tmpl.ExecuteTemplate(&buf, "panel-media", pd); err != nil {
 				log.Printf("noctune: render sse media panel: %v", err)
@@ -789,16 +883,12 @@ func (srv *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 				log.Printf("noctune: render sse controls panel: %v", err)
 				return
 			}
-			if err := srv.tmpl.ExecuteTemplate(&buf, "panel-status-text", pd); err != nil {
-				log.Printf("noctune: render sse status text: %v", err)
-				return
-			}
 		}
 		if err := srv.tmpl.ExecuteTemplate(&buf, "panel-queue", pd); err != nil {
 			log.Printf("noctune: render sse queue panel: %v", err)
 			return
 		}
-		if historySectionChanged(prev, st) {
+		if historySectionChanged(prev, st) || prev.Current != st.Current {
 			history, err := buildHistoryView(gp, historyRequest{loc: loc, order: "desc"}, time.Now())
 			if err != nil {
 				log.Printf("noctune: query history for SSE: %v", err)
@@ -1094,6 +1184,41 @@ func (srv *Server) handleQueueReorder(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (srv *Server) handleSeek(w http.ResponseWriter, r *http.Request) {
+	secs, err := strconv.ParseFloat(r.FormValue("position"), 64)
+	if err != nil || math.IsNaN(secs) || math.IsInf(secs, 0) || secs < 0 {
+		http.Error(w, "invalid position", http.StatusBadRequest)
+		return
+	}
+	gp, ok := srv.requestPlayer(w, r.PathValue("guildID"))
+	if !ok {
+		return
+	}
+	if err := gp.Seek(time.Duration(secs * float64(time.Second))); err != nil {
+		srv.renderToast(w, fmt.Sprintf("Couldn't seek: %v", err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (srv *Server) handleQueueShuffle(w http.ResponseWriter, r *http.Request) {
+	gp, ok := srv.requestPlayer(w, r.PathValue("guildID"))
+	if !ok {
+		return
+	}
+	gp.Shuffle()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (srv *Server) handleQueueClear(w http.ResponseWriter, r *http.Request) {
+	gp, ok := srv.requestPlayer(w, r.PathValue("guildID"))
+	if !ok {
+		return
+	}
+	gp.Clear()
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (srv *Server) handleHistoryRequeue(w http.ResponseWriter, r *http.Request) {
 	gp, ok := srv.requestPlayer(w, r.PathValue("guildID"))
 	if !ok {
@@ -1127,9 +1252,14 @@ func (srv *Server) panelData(guildID string, g discord.CacheGuild, showPicker bo
 	if err != nil {
 		return PanelData{}, fmt.Errorf("load history: %w", err)
 	}
+	channels := voiceChannels(srv.client, g.ID)
+	channelName, listeners := srv.voiceInfo(g.ID, st.VoiceChannelID, channels)
 	return PanelData{
 		GuildID:           guildID,
-		Channels:          voiceChannels(srv.client, g.ID),
+		GuildName:         g.Name,
+		Channels:          channels,
+		VoiceChannelName:  channelName,
+		Listeners:         listeners,
 		State:             st,
 		History:           history,
 		Progress:          computeProgress(st),
@@ -1156,6 +1286,80 @@ func guildView(g discord.CacheGuild) GuildView {
 		gv.Icon = fmt.Sprintf("https://cdn.discordapp.com/icons/%s/%s.png", g.ID, *g.Icon)
 	}
 	return gv
+}
+
+// voiceInfo names the bot's voice channel and lists everyone else in it.
+func (srv *Server) voiceInfo(guildID snowflake.ID, channelID string, channels []ChannelView) (string, []ListenerView) {
+	if channelID == "" {
+		return "", nil
+	}
+	var name string
+	for _, c := range channels {
+		if c.ID == channelID {
+			name = c.Name
+			break
+		}
+	}
+	self := srv.client.ID()
+	var listeners []ListenerView
+	for vs := range srv.client.Caches.VoiceStates(guildID) {
+		if vs.ChannelID == nil || vs.ChannelID.String() != channelID || vs.UserID == self {
+			continue
+		}
+		lv := ListenerView{Name: vs.UserID.String()}
+		if m, ok := srv.client.Caches.Member(guildID, vs.UserID); ok {
+			if m.User.Bot {
+				continue
+			}
+			lv.Name = m.EffectiveName()
+			if m.User.Avatar != nil {
+				lv.AvatarURL = discordAvatarURL(m.User.ID.String(), *m.User.Avatar)
+			}
+		}
+		lv.Initial = initial(lv.Name)
+		listeners = append(listeners, lv)
+	}
+	sort.Slice(listeners, func(i, j int) bool { return strings.ToLower(listeners[i].Name) < strings.ToLower(listeners[j].Name) })
+	return name, listeners
+}
+
+// headerKey changes whenever anything the header shows changes.
+func headerKey(pd PanelData) string {
+	var b strings.Builder
+	b.WriteString(pd.State.VoiceChannelID)
+	b.WriteByte('|')
+	b.WriteString(pd.VoiceChannelName)
+	for _, c := range pd.Channels {
+		b.WriteByte('|')
+		b.WriteString(c.ID)
+		b.WriteString(c.Name)
+	}
+	for _, l := range pd.Listeners {
+		b.WriteByte('#')
+		b.WriteString(l.Name)
+		b.WriteString(l.AvatarURL)
+	}
+	return b.String()
+}
+
+// onVoiceStateUpdate refreshes the web GUI when someone joins or leaves the
+// voice channel the bot is in.
+func (srv *Server) onVoiceStateUpdate(e *events.GuildVoiceStateUpdate) {
+	if e.VoiceState.UserID == srv.client.ID() {
+		return
+	}
+	gp, ok := srv.players.Lookup(e.VoiceState.GuildID.String())
+	if !ok {
+		return
+	}
+	channelID := gp.Snapshot().VoiceChannelID
+	if channelID == "" {
+		return
+	}
+	inChannel := func(id *snowflake.ID) bool { return id != nil && id.String() == channelID }
+	if inChannel(e.VoiceState.ChannelID) || inChannel(e.OldVoiceState.ChannelID) {
+		gp.Touch()
+	}
 }
 
 func voiceChannels(client *bot.Client, guildID snowflake.ID) []ChannelView {

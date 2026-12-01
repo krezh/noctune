@@ -23,7 +23,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -47,6 +46,10 @@ type Client struct {
 	cacheMaxBytes int64
 	processTokens chan struct{}
 	cacheMu       sync.Mutex
+
+	dlMu      sync.Mutex
+	downloads map[string]*download
+	linger    time.Duration
 }
 
 // New creates a client. A zero CacheMaxBytes disables disk caching.
@@ -62,6 +65,11 @@ func New(opts Options) *Client {
 		cacheDir:      opts.CacheDir,
 		cacheMaxBytes: opts.CacheMaxBytes,
 		processTokens: make(chan struct{}, opts.MaxProcesses),
+		downloads:     make(map[string]*download),
+		linger:        downloadLinger,
+	}
+	if err := os.RemoveAll(streamsDir()); err != nil {
+		log.Printf("youtube: clean stale stream files: %v", err)
 	}
 	if c.cacheDir != "" && c.cacheMaxBytes > 0 {
 		if err := os.MkdirAll(c.cacheDir, 0o755); err != nil {
@@ -297,20 +305,14 @@ func (c *Client) Resolve(ctx context.Context, watchURL string) (*Result, error) 
 	return c.run(ctx, watchURL)
 }
 
-// OpenStream implements player.StreamResolver: it starts a yt-dlp process
-// that downloads and streams a track's audio to its stdout, and returns
-// that as a ReadCloser. This is deliberately not "resolve a URL and let
-// ffmpeg fetch it directly" — YouTube's CDN URLs are signature/throttling
-// -locked to the client that resolved them, so ffmpeg fetching one
-// independently gets cut off mid-stream. Piping yt-dlp's own fetch avoids
-// that entirely. Closing the returned stream kills the yt-dlp process;
-// callers must always close it, even on error mid-read, to avoid leaking
-// processes.
-//
-// If caching is enabled, a watch URL already fully downloaded once is
-// served straight from disk with no yt-dlp process at all; otherwise the
-// fresh yt-dlp stream is tee'd to disk as it plays so the next OpenStream
-// for the same watch URL is a cache hit.
+// OpenStream implements player.StreamResolver. A track already in the disk
+// cache is served straight from there. Otherwise yt-dlp downloads it at
+// full speed into a file (see download), and the returned stream reads
+// that file as it grows. Streaming yt-dlp's own fetch, rather than handing
+// ffmpeg a resolved URL, matters because YouTube's CDN URLs are
+// signature/throttling-locked to the client that resolved them, so ffmpeg
+// fetching one independently gets cut off mid-stream. Callers must always
+// close the returned stream.
 func (c *Client) OpenStream(ctx context.Context, watchURL string) (io.ReadCloser, error) {
 	path := c.cachePath(watchURL)
 	if path != "" {
@@ -318,36 +320,7 @@ func (c *Client) OpenStream(ctx context.Context, watchURL string) (io.ReadCloser
 			return f, nil
 		}
 	}
-
-	release, err := c.acquireProcess(ctx)
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.CommandContext(ctx, c.ytDlpPath,
-		"--js-runtimes", jsRuntime,
-		"-f", "bestaudio/best",
-		"-o", "-",
-		"--no-playlist",
-		"--quiet",
-		watchURL,
-	)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		release()
-		return nil, fmt.Errorf("yt-dlp stdout pipe: %w", err)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		release()
-		return nil, fmt.Errorf("start yt-dlp stream: %w", err)
-	}
-
-	var stream io.ReadCloser = &processStream{ReadCloser: stdout, cmd: cmd, stderr: &stderr, release: release}
-	if path != "" {
-		stream = newCachingStreamWithFinalize(stream, path, c.finalizeCache)
-	}
-	return stream, nil
+	return c.openDownload(ctx, watchURL, path)
 }
 
 // cachePath returns the cache location for watchURL, or "" when disabled.
@@ -450,120 +423,6 @@ func (c *Client) enforceCacheLimitLocked() error {
 		total -= entry.size
 	}
 	return nil
-}
-
-// cachingStream publishes only a complete, successfully downloaded stream.
-type cachingStream struct {
-	io.ReadCloser
-	mu         sync.Mutex
-	tmp        *os.File
-	finalPath  string
-	finalize   func(string, string) error
-	reachedEOF bool
-	writeErr   error
-	closed     bool
-	closeOnce  sync.Once
-	closeErr   error
-}
-
-func newCachingStream(src io.ReadCloser, finalPath string) io.ReadCloser {
-	return newCachingStreamWithFinalize(src, finalPath, os.Rename)
-}
-
-func newCachingStreamWithFinalize(src io.ReadCloser, finalPath string, finalize func(string, string) error) io.ReadCloser {
-	if err := os.MkdirAll(filepath.Dir(finalPath), 0o755); err != nil {
-		log.Printf("youtube: cache dir: %v", err)
-		return src
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(finalPath), filepath.Base(finalPath)+".tmp*")
-	if err != nil {
-		log.Printf("youtube: cache create temp file: %v", err)
-		return src
-	}
-	return &cachingStream{ReadCloser: src, tmp: tmp, finalPath: finalPath, finalize: finalize}
-}
-
-func (c *cachingStream) Read(p []byte) (int, error) {
-	n, err := c.ReadCloser.Read(p)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if n > 0 && !c.closed && c.writeErr == nil {
-		if _, werr := c.tmp.Write(p[:n]); werr != nil {
-			c.writeErr = werr
-			log.Printf("youtube: cache write: %v", werr)
-		}
-	}
-	if err == io.EOF {
-		c.reachedEOF = true
-	}
-	return n, err
-}
-
-func (c *cachingStream) Close() error {
-	c.closeOnce.Do(func() {
-		closeErr := c.ReadCloser.Close()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		c.closed = true
-		c.closeErr = closeErr
-		_ = c.tmp.Close()
-		if c.reachedEOF && c.writeErr == nil && closeErr == nil {
-			if err := c.finalize(c.tmp.Name(), c.finalPath); err == nil {
-				return
-			} else {
-				log.Printf("youtube: cache finalize: %v", err)
-			}
-		}
-		if err := os.Remove(c.tmp.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("youtube: remove cache temp file: %v", err)
-		}
-	})
-	return c.closeErr
-}
-
-// processStream ties the lifetime of a yt-dlp subprocess to its stdout
-// pipe: closing it (or draining it to EOF and then closing it) always
-// stops the process, so callers can't leak one by forgetting a separate
-// cleanup step.
-type processStream struct {
-	io.ReadCloser
-	cmd        *exec.Cmd
-	stderr     *bytes.Buffer
-	release    func()
-	reachedEOF atomic.Bool
-	closeOnce  sync.Once
-	closeErr   error
-}
-
-func (p *processStream) Read(buf []byte) (int, error) {
-	n, err := p.ReadCloser.Read(buf)
-	if errors.Is(err, io.EOF) {
-		p.reachedEOF.Store(true)
-	}
-	return n, err
-}
-
-func (p *processStream) Close() error {
-	p.closeOnce.Do(func() {
-		if p.release != nil {
-			defer p.release()
-		}
-		closeErr := p.ReadCloser.Close()
-		naturalEOF := p.reachedEOF.Load()
-		if !naturalEOF {
-			_ = p.cmd.Process.Kill()
-		}
-		waitErr := p.cmd.Wait()
-		switch {
-		case closeErr != nil:
-			p.closeErr = closeErr
-		case waitErr != nil && p.stderr.Len() > 0:
-			p.closeErr = fmt.Errorf("yt-dlp: %w: %s", waitErr, strings.TrimSpace(p.stderr.String()))
-		case naturalEOF && waitErr != nil:
-			p.closeErr = fmt.Errorf("yt-dlp: %w", waitErr)
-		}
-	})
-	return p.closeErr
 }
 
 func (c *Client) run(ctx context.Context, target string) (*Result, error) {

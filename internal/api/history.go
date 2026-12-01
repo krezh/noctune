@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -12,7 +13,7 @@ import (
 const (
 	tzCookie         = "noctune_tz"
 	historyStripDays = 14
-	historyBarHeight = 30
+	historyBarHeight = 26
 	historyDayLayout = "2006-01-02"
 )
 
@@ -219,10 +220,10 @@ func buildHistoryView(gp *player.GuildPlayer, req historyRequest, now time.Time)
 		}
 		for i := range strip {
 			if strip[i].Count == 0 {
-				strip[i].Height = 1
+				strip[i].Height = 2
 				continue
 			}
-			strip[i].Height = max(3, int(float64(strip[i].Count)/float64(maxCount)*historyBarHeight+0.5))
+			strip[i].Height = max(4, int(math.Sqrt(float64(strip[i].Count)/float64(maxCount))*historyBarHeight+0.5))
 		}
 		view.Strip = strip
 	}

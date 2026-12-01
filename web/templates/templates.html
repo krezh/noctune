@@ -5,12 +5,14 @@
 {{define "icon-play"}}<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7,4 20,12 7,20"/></svg>{{end}}
 {{define "icon-pause"}}<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>{{end}}
 {{define "icon-skip"}}<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5,4 15,12 5,20"/><rect x="17" y="4" width="2" height="16"/></svg>{{end}}
-{{define "icon-stop"}}<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>{{end}}
-{{define "icon-remove"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></svg>{{end}}
+{{define "icon-stop"}}<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>{{end}}
 {{define "icon-volume"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="4,9 8,9 12,5 12,19 8,15 4,15" fill="currentColor" stroke="none"/><path d="M16 8a5 5 0 010 8"/></svg>{{end}}
-{{define "icon-play-next"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="4" x2="19" y2="4"/><line x1="12" y1="20" x2="12" y2="9"/><polyline points="7 13 12 8 17 13"/></svg>{{end}}
+{{define "icon-loop"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 013-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 01-3 3H3"/></svg>{{end}}
 {{define "icon-grip"}}<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>{{end}}
 {{define "icon-link"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>{{end}}
+{{define "icon-add"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>{{end}}
+{{define "icon-dots"}}<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>{{end}}
+{{define "icon-search"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>{{end}}
 
 {{/*
   requested-by takes a *player.Track and renders who queued it — avatar
@@ -42,17 +44,28 @@
 </header>
 {{end}}
 
-{{define "sidebar"}}
-<aside class="sidebar" aria-label="Servers">
-  <div class="sidebar-title">Servers</div>
+{{define "rail"}}
+<nav class="rail" aria-label="Servers">
+  <a class="logo" href="/" title="{{.Bot.Name}}">{{initial .Bot.Name}}</a>
   {{range .Guilds}}
-  <a class="guild{{if eq .ID $.Guild.ID}} active{{end}}" href="/g/{{.ID}}">
-    <span class="guild-icon">{{if .Icon}}<img src="{{.Icon}}" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover">{{else}}{{.Initials}}{{end}}</span>
-    <span class="guild-name">{{.Name}}</span>
-    <span class="guild-status{{if .Live}} live{{end}}"></span>
+  <a class="srv{{if eq .ID $.Guild.ID}} on{{end}}" href="/g/{{.ID}}" aria-label="{{.Name}}"{{if eq .ID $.Guild.ID}} aria-current="page"{{end}}>
+    {{if .Icon}}<img src="{{.Icon}}" alt="">{{else}}{{.Initials}}{{end}}
+    {{if .Live}}<i class="live" aria-hidden="true"></i>{{end}}
+    <span class="tip">{{.Name}}{{if .Live}} · connected{{end}}</span>
   </a>
   {{end}}
-</aside>
+  {{with .Session}}
+  <div class="me-wrap">
+    <button type="button" class="me" aria-haspopup="menu" aria-expanded="false" aria-label="Account">
+      {{if .AvatarURL}}<img src="{{.AvatarURL}}" alt="">{{else}}<span>{{if .Username}}{{initial .Username}}{{else}}?{{end}}</span>{{end}}
+    </button>
+    <div class="me-menu" role="menu" hidden>
+      <div class="me-name">{{if .Trusted}}Signed in with access token{{else}}{{.Username}}{{end}}</div>
+      <form method="post" action="/logout"><button type="submit" role="menuitem">Sign out</button></form>
+    </div>
+  </div>
+  {{end}}
+</nav>
 {{end}}
 
 {{define "toast"}}
@@ -144,205 +157,154 @@
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/htmx.min.js"></script>
 <script src="/static/sse.js"></script>
+<script src="/static/app.js" defer></script>
 </head>
-<body>
-{{template "nav" .}}
-<div class="shell">
-  {{template "sidebar" .}}
-  <main>
-    <div id="toast"></div>
-    <div class="card">
-      <h2>{{.Guild.Name}}</h2>
-      {{template "panel-shell" .Panel}}
-    </div>
-  </main>
+<body class="guild-page">
+<div id="toast"></div>
+<div class="app">
+  {{template "rail" .}}
+  {{template "panel-shell" .Panel}}
 </div>
 </body>
 </html>
 {{end}}
 
 {{/*
-  Split in two so the SSE-owning element is never itself replaced by an
-  SSE swap: panel-shell opens the EventSource once and stays put;
-  panel-inner is the part that actually gets swapped, both on page load
-  and on every "message" event. POST action handlers below return 204 —
-  they only trigger state changes; the SSE stream is the single source
-  of truth for what gets rendered.
+  panel-shell owns the EventSource and is never replaced. Every SSE
+  message lands in #sse-sink with hx-swap="none", so only its out-of-band
+  fragments apply: each section below carries hx-swap-oob and replaces
+  itself by id. POST action handlers return 204 — they only trigger state
+  changes; the SSE stream is the single source of truth for what renders.
 */}}
 {{define "panel-shell"}}
-<div hx-ext="sse" sse-connect="/g/{{.GuildID}}/events">
-  <div id="panel-content" sse-swap="message" hx-swap="none">
-    {{template "panel-inner" .}}
+<main class="gmain" hx-ext="sse" sse-connect="/g/{{.GuildID}}/events">
+  <div id="sse-sink" sse-swap="message" hx-swap="none" hidden></div>
+  {{template "panel-header" .}}
+  <section class="left">
+    <div class="hero" id="hero">
+      {{template "panel-media" .}}
+      {{template "panel-controls" .}}
+    </div>
+    {{template "panel-history" .}}
+  </section>
+  {{template "panel-queue" .}}
+</main>
+{{end}}
+
+{{define "panel-header"}}
+<header class="gh" id="guild-header" hx-swap-oob="true">
+  <h1>{{.GuildName}}</h1>
+  {{if .State.VoiceChannelID}}
+  <div class="vc">
+    <span class="dot" aria-hidden="true"></span>
+    <span>in {{if .VoiceChannelName}}#{{.VoiceChannelName}}{{else}}voice{{end}}</span>
+    {{if .Listeners}}
+    <span class="avs" aria-hidden="true">{{range .ShownListeners}}{{if .AvatarURL}}<img src="/avatar?src={{.AvatarURL | urlquery}}" alt="" title="{{.Name}}">{{else}}<b title="{{.Name}}">{{.Initial}}</b>{{end}}{{end}}</span>
+    <span>{{len .Listeners}} listening</span>
+    {{end}}
   </div>
-</div>
+  <span class="sp"></span>
+  <form hx-post="/g/{{.GuildID}}/leave"><button type="submit" class="btn leave">Leave</button></form>
+  {{else}}
+  <div class="vc"><span class="dot off" aria-hidden="true"></span><span>Not in a voice channel</span></div>
+  <span class="sp"></span>
+  {{if .ShowChannelPicker}}
+  <form class="join-pick" hx-post="/g/{{.GuildID}}/join">
+    <select name="channel_id" aria-label="Voice channel">
+      {{range .Channels}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+    </select>
+    <button type="submit" class="btn join">Join</button>
+  </form>
+  {{else}}
+  <form hx-post="/g/{{.GuildID}}/join"><button type="submit" class="btn join">Join my channel</button></form>
+  {{end}}
+  {{end}}
+</header>
 {{end}}
 
 {{/*
-  panel-inner is only used for the initial full-page render. SSE updates
-  render each section independently so unrelated state changes leave it intact.
+  panel-media is the art, title and progress bar. Its wrapper uses
+  display: contents so the art and text sit directly in the .hero grid
+  next to panel-controls. The progress bar animates --p from 0% to 100%
+  over the track's length, seeded with a negative delay so it starts at
+  the current position and needs no polling. The mini player for narrow
+  screens rides along as a second out-of-band fragment.
 */}}
-{{define "panel-inner"}}
-  {{template "panel-media" .}}
-  {{template "panel-controls" .}}
-  {{template "panel-queue" .}}
-  {{template "panel-history" .}}
-{{end}}
-
 {{define "panel-media"}}
-<div id="now-playing-media" hx-swap-oob="true">
-  <div class="now-playing">
-    {{if .State.Current}}
-      {{if .State.Current.ArtworkURL}}
-        <img class="art" src="{{.State.Current.ArtworkURL}}" alt="">
-      {{else}}
-        <div class="art-placeholder"></div>
-      {{end}}
-      <div class="meta">
-        <div class="status{{if eq .State.Status "playing"}} is-playing{{end}}{{if eq .State.Status "loading"}} is-loading{{end}}">
-          {{template "icon-eq" .State.Status}}
-          {{if eq .State.Status "loading"}}
-            loading…
-          {{else}}
-            {{.State.Status}} · <span id="status-volume">{{.State.Volume}}%</span><span id="status-loop">{{if ne .State.Loop "off"}} · loop {{.State.Loop}}{{end}}</span>
-          {{end}}
-        </div>
-        <div class="title">{{if .State.Current.URL}}<a draggable="false" href="{{.State.Current.URL}}" target="_blank" rel="noopener noreferrer">{{.State.Current.Title}}</a>{{else}}{{.State.Current.Title}}{{end}}</div>
-        <div class="artist">{{.State.Current.Artist}}{{template "requested-by" .State.Current}}</div>
-      </div>
+<div id="np-media" class="np-media" hx-swap-oob="true">
+  {{with .State.Current}}{{if .ArtworkURL}}<img class="art" src="{{.ArtworkURL}}" alt="">{{else}}<div class="art art-empty"></div>{{end}}{{else}}<div class="art art-empty"></div>{{end}}
+  <div class="info">
+    <div class="status st-{{.State.Status}}">
+      {{template "icon-eq" .State.Status}}
+      <span>{{if eq .State.Status "playing"}}Playing{{else if eq .State.Status "paused"}}Paused{{else if eq .State.Status "loading"}}Loading…{{else}}Idle{{end}}</span>
+    </div>
+    {{with .State.Current}}
+    <h2 class="title">{{if .URL}}<a draggable="false" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h2>
+    <div class="sub">{{.Artist}}{{template "requested-by" .}}</div>
     {{else}}
-      <div class="art-placeholder"></div>
-      <div class="meta">
-        <div class="status">{{template "icon-eq" "idle"}} idle · <span id="status-volume">{{.State.Volume}}%</span><span id="status-loop"></span></div>
-        <div class="title empty">Nothing is playing</div>
+    <h2 class="title empty">Nothing is playing</h2>
+    <div class="sub">Search or paste a link in the queue to start.</div>
+    {{end}}
+    {{if .Progress.Visible}}
+    <div class="prog">
+      <div class="bar{{if .Progress.Playing}} is-playing{{end}}{{if .Progress.Seekable}} seekable{{end}}"
+           style="--dur: {{.Progress.TotalSeconds}}s; --delay: -{{.Progress.PositionSeconds}}s;"
+           data-total="{{.Progress.TotalSeconds}}" data-position="{{.Progress.PositionSeconds}}"
+           data-seek-url="/g/{{.GuildID}}/seek"
+           {{if .Progress.Seekable}}role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="{{.Progress.TotalSeconds}}" aria-valuenow="{{.Progress.PositionSeconds}}" aria-valuetext="{{.Progress.ElapsedText}} of {{.Progress.TotalText}}"{{end}}>
+        <div class="ghost"></div>
+        <div class="wv"><i></i></div>
+        <div class="hd"></div>
+        <span class="tipt" aria-hidden="true"></span>
       </div>
+      <div class="times"><span class="elapsed">{{.Progress.ElapsedText}}</span><span>{{.Progress.TotalText}}</span></div>
+    </div>
     {{end}}
   </div>
-
-  {{if .Progress.Visible}}
-  <div class="progress">
-    <div class="progress-track">
-      <div class="progress-fill" id="progress-fill" style="width: {{.Progress.PercentStart}}%; animation-duration: {{.Progress.TotalSeconds}}s; animation-delay: -{{.Progress.PositionSeconds}}s; animation-play-state: {{if eq .State.Status "playing"}}running{{else}}paused{{end}};">
-        <div class="wave-strip" style="animation-play-state: {{if eq .State.Status "playing"}}running{{else}}paused{{end}};"></div>
-      </div>
-    </div>
-    <div class="progress-time">
-      <span id="progress-elapsed">{{.Progress.ElapsedText}}</span>
-      <span>{{.Progress.TotalText}}</span>
-    </div>
-  </div>
-  <script>
-  (function () {
-    if (window.__noctuneTick) { clearInterval(window.__noctuneTick); window.__noctuneTick = null; }
-    var playing = {{if eq .State.Status "playing"}}true{{else}}false{{end}};
-    if (!playing) return;
-
-    var position = {{.Progress.PositionSeconds}};
-    var total = {{.Progress.TotalSeconds}};
-    var elapsedEl = document.getElementById("progress-elapsed");
-    var startedAt = Date.now();
-    window.__noctuneTick = setInterval(function () {
-      var elapsed = Math.min(position + (Date.now() - startedAt) / 1000, total);
-      var m = Math.floor(elapsed / 60), s = Math.floor(elapsed % 60);
-      elapsedEl.textContent = m + ":" + (s < 10 ? "0" : "") + s;
-      if (elapsed >= total) { clearInterval(window.__noctuneTick); window.__noctuneTick = null; }
-    }, 500);
-  })();
-  </script>
+</div>
+<div id="mini" class="mini{{if .State.Current}} has-track{{end}}" hx-swap-oob="true">
+  {{with .State.Current}}
+  {{if .ArtworkURL}}<img class="mini-art" src="{{.ArtworkURL}}" alt="">{{else}}<span class="mini-art"></span>{{end}}
+  <div class="mini-title">{{.Title}}</div>
+  {{end}}
+  {{if .State.Current}}
+  {{if eq .State.Status "playing"}}
+  <form hx-post="/g/{{.GuildID}}/pause"><button type="submit" class="ib play" aria-label="Pause">{{template "icon-pause"}}</button></form>
+  {{else if eq .State.Status "paused"}}
+  <form hx-post="/g/{{.GuildID}}/resume"><button type="submit" class="ib play" aria-label="Play">{{template "icon-play"}}</button></form>
+  {{else}}
+  <span class="ib play loading" aria-label="Loading" aria-busy="true"><span class="spinner"></span></span>
+  {{end}}
   {{end}}
 </div>
 {{end}}
 
-{{define "panel-status-text"}}
-<span id="status-volume" hx-swap-oob="true">{{.State.Volume}}%</span>
-<span id="status-loop" hx-swap-oob="true">{{if and .State.Current (ne .State.Loop "off")}} · loop {{.State.Loop}}{{end}}</span>
-{{end}}
-
 {{define "panel-controls"}}
-<div id="now-playing-controls" hx-swap-oob="true">
-  <div class="transport">
+<div id="np-controls" class="np-controls" hx-swap-oob="true">
+  <div class="tx">
+    <form hx-post="/g/{{.GuildID}}/stop"><button type="submit" class="ib stop" aria-label="Stop"{{if not .State.Current}} disabled{{end}}>{{template "icon-stop"}}</button></form>
     {{if eq .State.Status "loading"}}
-    <span class="icon-btn primary loading" aria-label="Loading" aria-busy="true"><span class="spinner"></span></span>
+    <span class="ib play loading" aria-label="Loading" aria-busy="true"><span class="spinner"></span></span>
     {{else if eq .State.Status "playing"}}
-    <form hx-post="/g/{{.GuildID}}/pause"><button class="icon-btn primary" type="submit" aria-label="Pause">{{template "icon-pause"}}</button></form>
+    <form hx-post="/g/{{.GuildID}}/pause"><button type="submit" class="ib play" aria-label="Pause">{{template "icon-pause"}}</button></form>
     {{else}}
-    <form hx-post="/g/{{.GuildID}}/resume"><button class="icon-btn primary" type="submit" aria-label="Play">{{template "icon-play"}}</button></form>
+    <form hx-post="/g/{{.GuildID}}/resume"><button type="submit" class="ib play" aria-label="Play"{{if not .State.Current}} disabled{{end}}>{{template "icon-play"}}</button></form>
     {{end}}
-    <form hx-post="/g/{{.GuildID}}/skip"><button class="icon-btn" type="submit" aria-label="Skip">{{template "icon-skip"}}</button></form>
-    <form hx-post="/g/{{.GuildID}}/stop"><button class="icon-btn danger" type="submit" aria-label="Stop">{{template "icon-stop"}}</button></form>
-
-    <form class="volume" hx-post="/g/{{.GuildID}}/volume" hx-trigger="change" hx-swap="none">
+    <form hx-post="/g/{{.GuildID}}/skip"><button type="submit" class="ib" aria-label="Skip"{{if not .State.Current}} disabled{{end}}>{{template "icon-skip"}}</button></form>
+    <div class="loopw{{if ne .State.Loop "off"}} on{{end}}">
+      {{template "icon-loop"}}
+      <div class="tg{{if eq .State.Loop "off"}} off{{end}}" role="radiogroup" aria-label="Loop">
+        <span class="knob"></span>
+        <button type="button" role="radio" aria-checked="{{eq .State.Loop "off"}}" data-value="off" hx-post="/g/{{.GuildID}}/loop" hx-vals='{"mode": "off"}' hx-swap="none">Off</button>
+        <button type="button" role="radio" aria-checked="{{eq .State.Loop "track"}}" data-value="track" hx-post="/g/{{.GuildID}}/loop" hx-vals='{"mode": "track"}' hx-swap="none">Track</button>
+        <button type="button" role="radio" aria-checked="{{eq .State.Loop "queue"}}" data-value="queue" hx-post="/g/{{.GuildID}}/loop" hx-vals='{"mode": "queue"}' hx-swap="none">Queue</button>
+      </div>
+    </div>
+    <form class="vol" hx-post="/g/{{.GuildID}}/volume" hx-trigger="change" hx-swap="none">
       {{template "icon-volume"}}
-      <input type="range" name="level" min="0" max="100" value="{{.State.Volume}}"
-             oninput="this.nextElementSibling.value = this.value + '%'">
+      <input type="range" name="level" min="0" max="100" value="{{.State.Volume}}" aria-label="Volume">
       <output>{{.State.Volume}}%</output>
     </form>
-  </div>
-  <script>
-  (function () {
-    var input = document.querySelector('.volume input[name="level"]');
-    if (!input) return;
-    var wheelTimer = null;
-
-    // Precise, no-typing volume control: each wheel notch nudges by 1%
-    // (ignoring deltaY's magnitude, which varies wildly between a mouse's
-    // discrete notches and a trackpad's continuous small deltas — using
-    // only its sign keeps the feel consistent across both) and updates
-    // the displayed value immediately. The actual POST is debounced so
-    // scrolling several notches in a row sends one request, not one per
-    // notch.
-    input.addEventListener('wheel', function (e) {
-      e.preventDefault();
-      var step = e.deltaY < 0 ? 1 : -1;
-      var next = Math.min(100, Math.max(0, parseInt(input.value, 10) + step));
-      if (next === parseInt(input.value, 10)) return;
-      input.value = next;
-      input.nextElementSibling.value = next + '%';
-      clearTimeout(wheelTimer);
-      wheelTimer = setTimeout(function () {
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-      }, 250);
-    }, { passive: false });
-  })();
-  </script>
-
-  <div class="loop-row">
-    Loop
-    <div class="segmented">
-      <form hx-post="/g/{{.GuildID}}/loop" hx-swap="none">
-        <input type="hidden" name="mode" value="off">
-        <button type="submit" class="{{if eq .State.Loop "off"}}active{{end}}">Off</button>
-      </form>
-      <form hx-post="/g/{{.GuildID}}/loop" hx-swap="none">
-        <input type="hidden" name="mode" value="track">
-        <button type="submit" class="{{if eq .State.Loop "track"}}active{{end}}">Track</button>
-      </form>
-      <form hx-post="/g/{{.GuildID}}/loop" hx-swap="none">
-        <input type="hidden" name="mode" value="queue">
-        <button type="submit" class="{{if eq .State.Loop "queue"}}active{{end}}">Queue</button>
-      </form>
-    </div>
-  </div>
-
-  <div class="channel-row">
-    {{if .ShowChannelPicker}}
-    <form class="inline" hx-post="/g/{{.GuildID}}/join">
-      <select name="channel_id">
-        {{range .Channels}}
-        <option value="{{.ID}}" {{if eq .ID $.State.VoiceChannelID}}selected{{end}}>{{.Name}}</option>
-        {{end}}
-      </select>
-      <button type="submit">Join</button>
-    </form>
-    {{else}}
-    <form hx-post="/g/{{.GuildID}}/join">
-      <button type="submit">Join my channel</button>
-    </form>
-    {{end}}
-    {{if .State.VoiceChannelID}}
-    <form hx-post="/g/{{.GuildID}}/leave">
-      <button type="submit" class="danger">Leave</button>
-    </form>
-    {{end}}
   </div>
 </div>
 {{end}}
@@ -353,7 +315,7 @@
   {{if .ThumbnailURL}}
     <img class="suggest-thumb" src="{{.ThumbnailURL}}" alt="">
   {{else}}
-    <span class="suggest-thumb-placeholder"></span>
+    <span class="suggest-thumb"></span>
   {{end}}
   <span class="suggest-meta">
     <span class="suggest-title">{{.Title}}</span>
@@ -364,483 +326,117 @@
 {{end}}
 
 {{define "panel-queue"}}
-<div id="queue-section" hx-swap-oob="true">
-  <form class="play-form" hx-post="/g/{{.GuildID}}/play" hx-indicator="#queue-spinner"
-        hx-on::before-request="if (event.target === this) { this.reset(); document.getElementById('suggest-list').innerHTML=''; }">
-    <div class="search-wrap">
-      <input type="text" id="query-input" hx-preserve="true" name="query" placeholder="Search, YouTube link, or Spotify link"
-             autocomplete="off" required
-             hx-get="/g/{{.GuildID}}/suggest" hx-trigger="input changed delay:300ms" hx-sync="this:replace"
-             hx-target="#suggest-list" hx-swap="innerHTML">
-      <ul id="suggest-list" class="suggest-list" role="listbox" hx-preserve="true"></ul>
-    </div>
-    <button class="primary" type="submit">
-      Queue
-      <span id="queue-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-    </button>
-  </form>
-  <script>
-  (function () {
-    var input = document.getElementById('query-input');
-    var list = document.getElementById('suggest-list');
-    if (!input || !list || input.dataset.suggestBound) return;
-    input.dataset.suggestBound = '1';
-
-    var activeIndex = -1;
-
-    function items() {
-      return Array.prototype.slice.call(list.querySelectorAll('li'));
-    }
-
-    function setActive(i) {
-      var els = items();
-      if (!els.length) return;
-      els.forEach(function (li) { li.classList.remove('active'); });
-      activeIndex = (i + els.length) % els.length;
-      els[activeIndex].classList.add('active');
-      els[activeIndex].scrollIntoView({ block: 'nearest' });
-    }
-
-    function closeList() {
-      list.innerHTML = '';
-      activeIndex = -1;
-    }
-
-    function selectItem(li) {
-      input.value = li.dataset.url || '';
-      closeList();
-      input.focus();
-    }
-
-    // mousedown (not click), with preventDefault, so choosing a suggestion
-    // never blurs the input first — a click alone would fire the input's
-    // blur handler before this listener ran, closing the list out from
-    // under the click.
-    list.addEventListener('mousedown', function (e) {
-      var li = e.target.closest('li');
-      if (!li) return;
-      e.preventDefault();
-      selectItem(li);
-    });
-
-    input.addEventListener('keydown', function (e) {
-      var els = items();
-      if (e.key === 'ArrowDown' && els.length) {
-        e.preventDefault();
-        setActive(activeIndex + 1);
-      } else if (e.key === 'ArrowUp' && els.length) {
-        e.preventDefault();
-        setActive(activeIndex - 1);
-      } else if (e.key === 'Enter' && activeIndex >= 0 && els[activeIndex]) {
-        e.preventDefault();
-        selectItem(els[activeIndex]);
-      } else if (e.key === 'Escape') {
-        closeList();
-      }
-    });
-
-    input.addEventListener('blur', closeList);
-  })();
-  </script>
-
-  {{if .State.LoadingPlaylist}}
-  <div class="queue-loading">
-    <span class="spinner" aria-hidden="true"></span>
-    Loading playlist…
+<aside id="queue-section" class="queue" aria-label="Queue" hx-swap-oob="true">
+  <div class="qh">
+    <h2>Up next{{if .State.Queue}}<span>{{len .State.Queue}}</span>{{end}}</h2>
+    <small>{{.QueueTotal}}</small>
   </div>
-  {{end}}
-  {{if .State.Queue}}
-  <ul class="queue-list" data-reorder-url="/g/{{.GuildID}}/queue/reorder">
-    {{range $i, $t := .State.Queue}}
-    <li data-id="{{$t.ID}}">
-      <span class="drag-handle" aria-hidden="true">{{template "icon-grip"}}</span>
-      <span class="idx">{{inc $i}}</span>
-      {{if $t.ArtworkURL}}
-        <img class="queue-thumb" src="{{$t.ArtworkURL}}" alt="">
-      {{else}}
-        <span class="queue-thumb-placeholder"></span>
-      {{end}}
-      <span class="meta">
-        <div class="title">{{if $t.URL}}<a draggable="false" href="{{$t.URL}}" target="_blank" rel="noopener noreferrer">{{$t.Title}}</a>{{else}}{{$t.Title}}{{end}}</div>
-        <div class="artist">{{$t.Artist}}{{template "requested-by" $t}}</div>
-      </span>
-      {{if $t.URL}}
-      <a draggable="false" href="{{$t.URL}}" target="_blank" rel="noopener noreferrer" class="icon-btn small" aria-label="Open track link">{{template "icon-link"}}</a>
-      {{end}}
-      <form hx-post="/g/{{$.GuildID}}/queue/next">
-        <input type="hidden" name="id" value="{{$t.ID}}">
-        <button type="submit" class="icon-btn small" aria-label="Play next" title="Play next"{{if not $i}} disabled{{end}}>{{template "icon-play-next"}}</button>
-      </form>
-      <form hx-post="/g/{{$.GuildID}}/queue/play">
-        <input type="hidden" name="id" value="{{$t.ID}}">
-        <button type="submit" class="icon-btn small" aria-label="Play now">{{template "icon-play"}}</button>
-      </form>
-      <form hx-post="/g/{{$.GuildID}}/queue/remove">
-        <input type="hidden" name="id" value="{{$t.ID}}">
-        <button type="submit" class="icon-btn small danger" aria-label="Remove">{{template "icon-remove"}}</button>
-      </form>
-    </li>
+  <form class="search" id="play-form" hx-post="/g/{{.GuildID}}/play" hx-indicator="#queue-spinner"
+        hx-on::before-request="if (event.target === this) { this.reset(); document.getElementById('suggest-list').innerHTML=''; }">
+    {{template "icon-search"}}
+    <input type="text" id="query-input" hx-preserve="true" name="query" placeholder="Search or paste a link"
+           title="Search, or paste a YouTube or Spotify link" aria-label="Search, or paste a YouTube or Spotify link"
+           autocomplete="off" required
+           hx-get="/g/{{.GuildID}}/suggest" hx-trigger="input changed delay:300ms" hx-sync="this:replace"
+           hx-target="#suggest-list" hx-swap="innerHTML">
+    <span id="queue-spinner" class="spinner" aria-hidden="true"></span>
+    <ul id="suggest-list" class="sugg" role="listbox" hx-preserve="true"></ul>
+  </form>
+  <div class="ql fade" data-scroll-key="queue">
+    {{if .State.LoadingPlaylist}}
+    <div class="queue-loading"><span class="spinner" aria-hidden="true"></span>Loading playlist…</div>
     {{end}}
-  </ul>
-  <script>
-  (function () {
-    var list = document.querySelector('.queue-list');
-    if (!list) return;
-
-    // Every #queue-section swap (add, remove, or reorder) replaces every
-    // <li> wholesale, so without this the entrance animation would replay
-    // on the entire list on every change — reading as a full refresh
-    // instead of one row joining an otherwise-static list. Tracking which
-    // track IDs were already on screen last render (in a page-level set,
-    // since each render is a fresh script execution) lets only genuinely
-    // new rows animate in; a reorder or an unrelated queue change touches
-    // no new IDs, so every row there gets .no-anim too.
-    var seenIds = window.__noctuneQueueSeenIds || {};
-    var currentIds = {};
-    Array.prototype.forEach.call(list.querySelectorAll('li[data-id]'), function (li) {
-      var id = li.dataset.id;
-      currentIds[id] = true;
-      if (seenIds[id]) li.classList.add('no-anim');
-    });
-    window.__noctuneQueueSeenIds = currentIds;
-
-    // A live SSE update replacing #queue-section mid-drag would rip the
-    // row out from under the pointer, so queue swaps are held back while a
-    // drag is in progress and the latest one is applied once it settles.
-    var dragState = window.__noctuneQueueDrag;
-    if (!dragState) {
-      dragState = window.__noctuneQueueDrag = { active: false, awaiting: false, pending: null };
-      document.addEventListener('htmx:oobBeforeSwap', function (e) {
-        if (!(dragState.active || dragState.awaiting) || e.detail.target.id !== 'queue-section') return;
-        var el = e.detail.fragment.firstElementChild;
-        if (!el) return;
-        e.detail.shouldSwap = false;
-        dragState.pending = el.outerHTML;
-      });
-    }
-
-    function flushPending() {
-      var html = dragState.pending;
-      dragState.pending = null;
-      var section = document.getElementById('queue-section');
-      if (html && section) htmx.swap(section, html, { swapStyle: 'outerHTML' });
-    }
-
-    function rows() {
-      return Array.prototype.slice.call(list.querySelectorAll('li[data-id]'));
-    }
-
-    function renumber() {
-      rows().forEach(function (li, i) {
-        var idx = li.querySelector('.idx');
-        if (idx) idx.textContent = i + 1;
-      });
-    }
-
-    function applyOrder(ids) {
-      var byId = {};
-      rows().forEach(function (li) { byId[li.dataset.id] = li; });
-      ids.forEach(function (id) { if (byId[id]) list.appendChild(byId[id]); });
-      renumber();
-    }
-
-    function submitOrder(previousIds) {
-      var ids = rows().map(function (li) { return li.dataset.id; });
-      var body = ids.map(function (id) { return 'id=' + encodeURIComponent(id); }).join('&');
-      dragState.awaiting = true;
-      fetch(list.dataset.reorderUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body
-      }).then(function (resp) { return resp.text(); }).then(function (html) {
-        dragState.awaiting = false;
-        if (!html) {
-          flushPending();
-          return;
-        }
-        // A rejection comes back as the same #toast fragment every other
-        // action uses; forward it by hand since this request didn't go
-        // through htmx, and put the rows back where the server has them.
-        var tmp = document.createElement('div');
-        tmp.innerHTML = html;
-        var toast = tmp.querySelector('#toast');
-        var target = document.getElementById('toast');
-        if (toast && target) target.replaceWith(toast);
-        if (dragState.pending) flushPending();
-        else applyOrder(previousIds);
-      }).catch(function () {
-        dragState.awaiting = false;
-        if (dragState.pending) flushPending();
-        else applyOrder(previousIds);
-      });
-    }
-
-    var drag = null;
-    var EDGE = 48;
-
-    function pageY(clientY) { return clientY + window.scrollY; }
-
-    function update() {
-      var dy = pageY(drag.clientY) - drag.startY;
-      dy = Math.max(drag.minDy, Math.min(drag.maxDy, dy));
-      drag.el.style.transform = 'translateY(' + dy + 'px)';
-      var center = drag.mids[drag.from] + dy;
-      var to = drag.from;
-      for (var i = 0; i < drag.items.length; i++) {
-        if (i < drag.from && center < drag.mids[i]) { to = i; break; }
-      }
-      for (var j = drag.items.length - 1; j > drag.from; j--) {
-        if (center > drag.mids[j]) { to = j; break; }
-      }
-      drag.to = to;
-      drag.items.forEach(function (li, i) {
-        if (i === drag.from) return;
-        var shift = 0;
-        if (i > drag.from && i <= to) shift = -drag.slot;
-        else if (i < drag.from && i >= to) shift = drag.slot;
-        li.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
-      });
-    }
-
-    function autoscroll() {
-      if (!drag) return;
-      var speed = 0;
-      if (drag.clientY < EDGE) speed = -Math.ceil((EDGE - drag.clientY) / 4);
-      else if (drag.clientY > window.innerHeight - EDGE) speed = Math.ceil((drag.clientY - (window.innerHeight - EDGE)) / 4);
-      if (speed) {
-        window.scrollBy(0, speed);
-        update();
-      }
-      drag.raf = requestAnimationFrame(autoscroll);
-    }
-
-    function finish(commit) {
-      if (!drag) return;
-      var d = drag;
-      drag = null;
-      cancelAnimationFrame(d.raf);
-      document.removeEventListener('keydown', onKey, true);
-      document.documentElement.classList.remove('queue-reordering');
-      var previousIds = d.items.map(function (li) { return li.dataset.id; });
-      var moved = commit && d.to !== d.from;
-      if (moved) {
-        list.classList.add('settle');
-        if (d.to > d.from) list.insertBefore(d.el, d.items[d.to].nextSibling);
-        else list.insertBefore(d.el, d.items[d.to]);
-        d.items.forEach(function (li) { li.style.transform = ''; });
-        void list.offsetHeight;
-        list.classList.remove('settle');
-        renumber();
-      } else {
-        d.items.forEach(function (li) { li.style.transform = ''; });
-      }
-      list.classList.remove('reordering');
-      d.el.classList.remove('dragging');
-      dragState.active = false;
-      if (moved) submitOrder(previousIds);
-      else if (dragState.pending) flushPending();
-    }
-
-    function onKey(e) {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        finish(false);
-      }
-    }
-
-    list.addEventListener('pointerdown', function (e) {
-      var handle = e.target.closest('.drag-handle');
-      if (!handle || drag || dragState.awaiting || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      var li = handle.closest('li[data-id]');
-      var items = rows();
-      if (!li || items.length < 2) return;
-      e.preventDefault();
-      var rects = items.map(function (it) { return it.getBoundingClientRect(); });
-      var from = items.indexOf(li);
-      var gap = parseFloat(getComputedStyle(list).rowGap) || 0;
-      var first = rects[0], last = rects[rects.length - 1], own = rects[from];
-      drag = {
-        el: li,
-        items: items,
-        from: from,
-        to: from,
-        slot: own.height + gap,
-        mids: rects.map(function (r) { return pageY(r.top + r.height / 2); }),
-        startY: pageY(e.clientY),
-        clientY: e.clientY,
-        minDy: first.top - own.top,
-        maxDy: last.bottom - own.bottom,
-        raf: 0
-      };
-      dragState.active = true;
-      items.forEach(function (it) { it.classList.add('no-anim'); });
-      list.classList.add('reordering');
-      li.classList.add('dragging');
-      document.documentElement.classList.add('queue-reordering');
-      handle.setPointerCapture(e.pointerId);
-      document.addEventListener('keydown', onKey, true);
-      drag.raf = requestAnimationFrame(autoscroll);
-    });
-    list.addEventListener('pointermove', function (e) {
-      if (!drag) return;
-      drag.clientY = e.clientY;
-      update();
-    });
-    list.addEventListener('pointerup', function () { finish(true); });
-    list.addEventListener('pointercancel', function () { finish(false); });
-    list.addEventListener('lostpointercapture', function () { finish(true); });
-  })();
-  </script>
-  {{else}}
-  <p class="empty" style="margin-top:1rem">Queue is empty.</p>
-  {{end}}
-
-</div>
+    {{if .State.Queue}}
+    <ul class="queue-list" data-reorder-url="/g/{{.GuildID}}/queue/reorder">
+      {{range $i, $t := .State.Queue}}
+      <li class="qi" data-id="{{$t.ID}}">
+        <span class="g drag-handle" aria-hidden="true">{{template "icon-grip"}}</span>
+        <span class="idx">{{inc $i}}</span>
+        {{if $t.ArtworkURL}}<img class="th" src="{{$t.ArtworkURL}}" alt="">{{else}}<span class="th"></span>{{end}}
+        <div class="meta">
+          <div class="n">{{if $t.URL}}<a draggable="false" href="{{$t.URL}}" target="_blank" rel="noopener noreferrer">{{$t.Title}}</a>{{else}}{{$t.Title}}{{end}}</div>
+          <div class="a">{{$t.Artist}}</div>
+        </div>
+        <span class="d">{{length $t.Duration}}</span>
+        <button type="button" class="ib more" aria-label="More actions for {{$t.Title}}" aria-haspopup="menu" aria-expanded="false">{{template "icon-dots"}}</button>
+        <div class="menu" role="menu" hidden>
+          <form hx-post="/g/{{$.GuildID}}/queue/next"><input type="hidden" name="id" value="{{$t.ID}}"><button type="submit" role="menuitem"{{if not $i}} disabled{{end}}>Play next</button></form>
+          <form hx-post="/g/{{$.GuildID}}/queue/play"><input type="hidden" name="id" value="{{$t.ID}}"><button type="submit" role="menuitem">Play now</button></form>
+          <form hx-post="/g/{{$.GuildID}}/queue/remove"><input type="hidden" name="id" value="{{$t.ID}}"><button type="submit" role="menuitem" class="rm">Remove</button></form>
+        </div>
+      </li>
+      {{end}}
+    </ul>
+    {{else if not .State.LoadingPlaylist}}
+    <div class="empty-q">Nothing queued.<br>Search above, or paste a YouTube or Spotify link.</div>
+    {{end}}
+  </div>
+  <div class="qf">
+    <form hx-post="/g/{{.GuildID}}/queue/shuffle"><button type="submit" class="btn"{{if lt (len .State.Queue) 2}} disabled{{end}}>Shuffle</button></form>
+    <form hx-post="/g/{{.GuildID}}/queue/clear"><button type="submit" class="btn"{{if not .State.Queue}} disabled{{end}}>Clear queue</button></form>
+  </div>
+</aside>
 {{end}}
 
 {{define "panel-history"}}
-<div id="history-container" hx-swap-oob="true" data-day="{{.History.Day}}" data-order="{{.History.Order}}" data-source="{{if .History.Live}}sse{{else}}request{{end}}" data-view-url="/g/{{.GuildID}}/history/view">
-  {{if gt .History.Total 0}}
-  <details id="history-section" class="history-section">
-    <summary>History ({{.History.Total}})</summary>
-
-    <div class="history-tools">
-      <div class="day-strip" role="group" aria-label="Plays per day, last 14 days">
-        {{range .History.Strip}}
-        <button type="button" class="day{{if .Active}} active{{end}}{{if .Today}} today{{end}}" title="{{.Title}}"{{if not .Count}} disabled{{end}}
-                hx-get="/g/{{$.GuildID}}/history/view?day={{if not .Active}}{{.Key}}{{end}}&order={{$.History.Order}}" hx-swap="none">
-          <span class="col"><span class="bar" style="height:{{.Height}}px"></span></span>
-          <span class="wd">{{.Initial}}</span>
-          <span>{{.Date}}</span>
-        </button>
-        {{end}}
-      </div>
-      <div class="right">
-        {{if .History.Day}}
-        <span class="filter-chip">{{.History.DayLabel}} <button type="button" aria-label="Show all days"
-              hx-get="/g/{{.GuildID}}/history/view?order={{.History.Order}}" hx-swap="none">×</button></span>
-        {{end}}
-        <label class="date-pick" title="Jump to day">
-          <input type="date" name="day" value="{{.History.Day}}" max="{{.History.MaxDate}}" aria-label="Show a specific day"
-                 hx-get="/g/{{.GuildID}}/history/view" hx-trigger="change" hx-vals='{"order": "{{.History.Order}}"}' hx-swap="none">
-        </label>
-        <div class="segmented" role="group" aria-label="Sort">
-          <button type="button" class="{{if eq .History.Order "desc"}}active{{end}}"
-                  hx-get="/g/{{.GuildID}}/history/view?day={{.History.Day}}&order=desc" hx-swap="none">Newest</button>
-          <button type="button" class="{{if eq .History.Order "asc"}}active{{end}}"
-                  hx-get="/g/{{.GuildID}}/history/view?day={{.History.Day}}&order=asc" hx-swap="none">Oldest</button>
-        </div>
-      </div>
+<section id="history-container" class="hist" aria-label="History" hx-swap-oob="true" data-day="{{.History.Day}}" data-order="{{.History.Order}}" data-source="{{if .History.Live}}sse{{else}}request{{end}}" data-view-url="/g/{{.GuildID}}/history/view">
+  <div class="hh">
+    <h2>History<span>{{.History.Total}}</span></h2>
+    {{if .History.Strip}}
+    <div class="days" role="group" aria-label="Plays per day, last 14 days">
+      {{range .History.Strip}}
+      <button type="button" class="day{{if .Active}} active{{end}}{{if .Today}} today{{end}}" title="{{.Title}}" aria-label="{{.Title}}" aria-pressed="{{.Active}}" style="height:{{.Height}}px"{{if not .Count}} disabled{{end}}
+              hx-get="/g/{{$.GuildID}}/history/view?day={{if not .Active}}{{.Key}}{{end}}&order={{$.History.Order}}" hx-swap="none"></button>
+      {{end}}
     </div>
-
+    {{end}}
+    <div class="tg" role="radiogroup" aria-label="Sort">
+      <span class="knob"></span>
+      <button type="button" role="radio" aria-checked="{{eq .History.Order "desc"}}" hx-get="/g/{{.GuildID}}/history/view?day={{.History.Day}}&order=desc" hx-swap="none">Newest</button>
+      <button type="button" role="radio" aria-checked="{{eq .History.Order "asc"}}" hx-get="/g/{{.GuildID}}/history/view?day={{.History.Day}}&order=asc" hx-swap="none">Oldest</button>
+    </div>
+  </div>
+  <div class="row colh" aria-hidden="true"><span>Time</span><span></span><span>Title</span><span>Artist</span><span>Requested by</span><span class="r">Length</span></div>
+  <div class="hl fade" data-scroll-key="history">
     <ul class="history-list">
       {{if .History.Items}}
       {{template "history-items" .}}
       {{else if .History.Day}}
       <li class="empty-day">Nothing was played on {{.History.DayLabel}}.</li>
+      {{else}}
+      <li class="empty-day">Nothing has been played yet.</li>
       {{end}}
     </ul>
-  </details>
-  <script>
-  (function () {
-    var container = document.getElementById('history-container');
-    var details = document.getElementById('history-section');
-    if (!container || !details) return;
-    if (window.__noctuneHistoryOpen) details.open = true;
-    details.addEventListener('toggle', function () {
-      window.__noctuneHistoryOpen = details.open;
-    });
-
-    // Rows already on screen in the same view don't replay their entrance
-    // when a new play re-renders the section; a filter or sort change
-    // animates the whole list in.
-    var viewKey = container.dataset.day + '|' + container.dataset.order;
-    var seen = window.__noctuneHistoryView === viewKey ? (window.__noctuneHistorySeen || {}) : {};
-    if (window.__noctuneHistoryView === viewKey) container.classList.add('same-view');
-    var current = {};
-    var list = container.querySelector('.history-list');
-    Array.prototype.forEach.call(list.children, function (li, i) {
-      li.style.setProperty('--i', i);
-      var key = li.dataset.key;
-      if (!key) return;
-      current[key] = true;
-      if (seen[key]) li.classList.add('no-anim');
-    });
-    window.__noctuneHistoryView = viewKey;
-    window.__noctuneHistorySeen = current;
-  })();
-  </script>
-  {{end}}
-  <script>
-  (function () {
-    var container = document.getElementById('history-container');
-    if (!container) return;
-    function viewURL() {
-      return container.dataset.viewUrl + '?day=' + encodeURIComponent(container.dataset.day) + '&order=' + encodeURIComponent(container.dataset.order);
-    }
-
-    // Day grouping and times follow the browser's time zone, which the
-    // server learns from this cookie.
-    var tz = '';
-    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
-    var cookie = document.cookie.split('; ').find(function (c) { return c.indexOf('noctune_tz=') === 0; });
-    var known = cookie ? decodeURIComponent(cookie.slice('noctune_tz='.length)) : '';
-    if (tz && tz !== known) {
-      document.cookie = 'noctune_tz=' + encodeURIComponent(tz) + '; path=/; max-age=31536000; samesite=lax';
-      htmx.ajax('GET', viewURL(), { swap: 'none' });
-    }
-
-    // The SSE stream always renders the unfiltered newest-first view. While
-    // a day filter or the oldest-first order is active, refetch the current
-    // view instead of letting that replace it.
-    if (window.__noctuneHistoryGuard) return;
-    window.__noctuneHistoryGuard = true;
-    document.addEventListener('htmx:oobBeforeSwap', function (e) {
-      if (e.detail.target.id !== 'history-container') return;
-      var incoming = e.detail.fragment.firstElementChild;
-      var live = document.getElementById('history-container');
-      if (!incoming || !live || incoming.dataset.source !== 'sse') return;
-      if (live.dataset.day === '' && live.dataset.order === 'desc') return;
-      e.detail.shouldSwap = false;
-      htmx.ajax('GET', live.dataset.viewUrl + '?day=' + encodeURIComponent(live.dataset.day) + '&order=' + encodeURIComponent(live.dataset.order), { swap: 'none' });
-    });
-  })();
-  </script>
-</div>
+  </div>
+</section>
 {{end}}
 
 {{define "history-items"}}
 {{range $item := .History.Items}}
 {{with $item.Head}}
-<li class="day-head{{if .Today}} today{{end}}" data-key="d{{.Key}}">{{.Label}} <span class="count">{{.Count}}</span></li>
+<li class="dayhead{{if .Today}} today{{end}}" data-key="d{{.Key}}">{{.Label}}<span>{{.Count}} {{if eq .Count 1}}play{{else}}plays{{end}}</span></li>
 {{end}}
 {{$t := $item.Entry.Track}}
-<li class="row" data-key="s{{$item.Entry.Sequence}}">
-  {{if $t.ArtworkURL}}
-    <img class="queue-thumb" src="{{$t.ArtworkURL}}" alt="">
-  {{else}}
-    <span class="queue-thumb-placeholder"></span>
-  {{end}}
-  <span class="meta">
-    <div class="title">{{if $t.URL}}<a draggable="false" href="{{$t.URL}}" target="_blank" rel="noopener noreferrer">{{$t.Title}}</a>{{else}}{{$t.Title}}{{end}}</div>
-    <div class="artist">{{$t.Artist}}{{template "requested-by" $t}}</div>
-  </span>
-  <time class="played-at" datetime="{{$item.ISO}}" title="{{$item.FullTime}}">{{$item.Time}}</time>
-  {{if $t.URL}}
-  <a draggable="false" href="{{$t.URL}}" target="_blank" rel="noopener noreferrer" class="icon-btn small" aria-label="Open track link">{{template "icon-link"}}</a>
-  {{end}}
-  <form hx-post="/g/{{$.GuildID}}/history/requeue">
-    <input type="hidden" name="id" value="{{$t.ID}}">
-    <button type="submit" class="icon-btn small" aria-label="Add to queue">{{template "icon-play"}}</button>
-  </form>
+<li class="row{{if and $.State.Current (eq $.State.Current.ID $t.ID)}} now{{end}}" data-key="s{{$item.Entry.Sequence}}">
+  <time class="t played-at" datetime="{{$item.ISO}}" title="{{$item.FullTime}}">{{$item.Time}}</time>
+  {{if $t.ArtworkURL}}<img class="th" src="{{$t.ArtworkURL}}" alt="">{{else}}<span class="th"></span>{{end}}
+  <div class="meta">
+    <div class="n">{{if $t.URL}}<a draggable="false" href="{{$t.URL}}" target="_blank" rel="noopener noreferrer">{{$t.Title}}</a>{{else}}{{$t.Title}}{{end}}</div>
+    <div class="a">{{$t.Artist}}</div>
+  </div>
+  <span class="ac">{{$t.Artist}}</span>
+  <div class="who">{{if and $t.RequestedBy (ne $t.RequestedBy "web")}}{{if $t.RequestedByAvatarURL}}<img src="/avatar?src={{$t.RequestedByAvatarURL | urlquery}}" alt="" title="Requested by {{$t.RequestedBy}}">{{else}}<b title="Requested by {{$t.RequestedBy}}">{{initial $t.RequestedBy}}</b>{{end}}<span>{{$t.RequestedBy}}</span>{{end}}</div>
+  <div class="end">
+    <span class="dur">{{length $t.Duration}}</span>
+    <div class="acts">
+      {{if $t.URL}}<a draggable="false" href="{{$t.URL}}" target="_blank" rel="noopener noreferrer" class="ib" aria-label="Open track link">{{template "icon-link"}}</a>{{end}}
+      <form hx-post="/g/{{$.GuildID}}/history/requeue"><input type="hidden" name="id" value="{{$t.ID}}"><button type="submit" class="ib" aria-label="Add to queue">{{template "icon-add"}}</button></form>
+    </div>
+  </div>
 </li>
 {{end}}
 {{if .History.NextCursor}}
-<li class="history-more">
-  <button type="button"
-          hx-get="/g/{{.GuildID}}/history?cursor={{.History.NextCursor}}&day={{.History.Day}}&order={{.History.Order}}&last={{.History.LastDay}}"
-          hx-target="closest li"
-          hx-swap="outerHTML">Load more</button>
-</li>
+<li class="history-more" hx-get="/g/{{.GuildID}}/history?cursor={{.History.NextCursor}}&day={{.History.Day}}&order={{.History.Order}}&last={{.History.LastDay}}"
+    hx-trigger="intersect once" hx-swap="outerHTML"><span class="spinner" aria-hidden="true"></span>Loading more…</li>
 {{end}}
 {{end}}

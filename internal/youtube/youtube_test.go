@@ -73,63 +73,189 @@ func TestOpenStreamEnablesJSRuntime(t *testing.T) {
 	}
 }
 
-func TestCachingStreamFinalizesOnEOF(t *testing.T) {
+// fakeYtDlp writes a stand-in yt-dlp that counts its runs in a file next
+// to it and then runs body.
+func fakeYtDlp(t *testing.T, body string) (path, runs string) {
+	t.Helper()
 	dir := t.TempDir()
-	finalPath := filepath.Join(dir, "track.audio")
-	content := "fake opus bytes"
-
-	stream := newCachingStream(io.NopCloser(strings.NewReader(content)), finalPath)
-	got, err := io.ReadAll(stream)
-	if err != nil {
-		t.Fatalf("read: %v", err)
+	path = filepath.Join(dir, "yt-dlp")
+	runs = filepath.Join(dir, "runs")
+	script := "#!/bin/sh\necho run >> '" + runs + "'\n" + body + "\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake yt-dlp: %v", err)
 	}
-	if string(got) != content {
-		t.Fatalf("read content = %q, want %q", got, content)
+	return path, runs
+}
+
+func runCount(t *testing.T, runs string) int {
+	t.Helper()
+	b, err := os.ReadFile(runs)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(b), "run")
+}
+
+func TestDownloadIsPublishedToCache(t *testing.T) {
+	ytDlp, _ := fakeYtDlp(t, "printf 'fake opus bytes'")
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	client := New(Options{YtDlpPath: ytDlp, CacheDir: cacheDir, CacheMaxBytes: 1024, MaxProcesses: 1})
+	watchURL := "https://www.youtube.com/watch?v=test"
+
+	stream, err := client.OpenStream(context.Background(), watchURL)
+	if err != nil {
+		t.Fatalf("OpenStream() error = %v", err)
+	}
+	got, err := io.ReadAll(stream)
+	if err != nil || string(got) != "fake opus bytes" {
+		t.Fatalf("read = %q, %v", got, err)
 	}
 	if err := stream.Close(); err != nil {
-		t.Fatalf("close: %v", err)
+		t.Fatalf("Close() error = %v", err)
 	}
-
-	cached, err := os.ReadFile(finalPath)
-	if err != nil {
-		t.Fatalf("expected cache file at %s: %v", finalPath, err)
+	cached, err := os.ReadFile(client.cachePath(watchURL))
+	if err != nil || string(cached) != "fake opus bytes" {
+		t.Fatalf("cache file = %q, %v", cached, err)
 	}
-	if string(cached) != content {
-		t.Fatalf("cached content = %q, want %q", cached, content)
-	}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read cache dir: %v", err)
-	}
+	entries, _ := os.ReadDir(cacheDir)
 	if len(entries) != 1 {
-		t.Fatalf("expected only the finalized file in cache dir, got %v", entries)
+		t.Fatalf("expected only the finished cache file, got %v", entries)
 	}
 }
 
-func TestCachingStreamDiscardsOnEarlyClose(t *testing.T) {
-	dir := t.TempDir()
-	finalPath := filepath.Join(dir, "track.audio")
-	content := "fake opus bytes long enough to partially read"
+func TestStreamsShareOneDownload(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	ytDlp, runs := fakeYtDlp(t, "printf 'first '\nsleep 0.3\nprintf 'second'")
+	client := New(Options{YtDlpPath: ytDlp, MaxProcesses: 4})
+	watchURL := "https://www.youtube.com/watch?v=test"
 
-	stream := newCachingStream(io.NopCloser(strings.NewReader(content)), finalPath)
+	a, err := client.OpenStream(context.Background(), watchURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := client.OpenStream(context.Background(), watchURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []io.ReadCloser{a, b} {
+		got, err := io.ReadAll(s)
+		if err != nil || string(got) != "first second" {
+			t.Fatalf("read = %q, %v; want the whole download, waiting for the part still arriving", got, err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close() error = %v", err)
+		}
+	}
+	if n := runCount(t, runs); n != 1 {
+		t.Fatalf("yt-dlp ran %d times, want 1", n)
+	}
+	leftovers, _ := os.ReadDir(streamsDir())
+	if len(leftovers) != 0 {
+		t.Fatalf("download file left behind with caching disabled: %v", leftovers)
+	}
+}
+
+func TestReopenedStreamResumesDownload(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	ytDlp, runs := fakeYtDlp(t, "printf 'head '\nsleep 0.3\nprintf 'tail'")
+	client := New(Options{YtDlpPath: ytDlp, MaxProcesses: 2})
+	watchURL := "https://www.youtube.com/watch?v=test"
+
+	first, err := client.OpenStream(context.Background(), watchURL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	buf := make([]byte, 4)
-	if _, err := stream.Read(buf); err != nil {
-		t.Fatalf("partial read: %v", err)
+	if _, err := first.Read(buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := client.OpenStream(context.Background(), watchURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(second)
+	_ = second.Close()
+	if err != nil || string(got) != "head tail" {
+		t.Fatalf("reopened stream read %q, %v; want it from the first byte", got, err)
+	}
+	if n := runCount(t, runs); n != 1 {
+		t.Fatalf("yt-dlp ran %d times, want the reopened stream to reuse the running download", n)
+	}
+}
+
+func TestAbandonedDownloadStops(t *testing.T) {
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	ytDlp, runs := fakeYtDlp(t, "printf 'start'\nexec sleep 30")
+	client := New(Options{YtDlpPath: ytDlp, CacheDir: cacheDir, CacheMaxBytes: 1024, MaxProcesses: 1})
+	client.linger = 50 * time.Millisecond
+	watchURL := "https://www.youtube.com/watch?v=test"
+
+	stream, err := client.OpenStream(context.Background(), watchURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(stream, buf); err != nil {
+		t.Fatal(err)
 	}
 	if err := stream.Close(); err != nil {
-		t.Fatalf("close: %v", err)
+		t.Fatal(err)
 	}
 
-	if _, err := os.Stat(finalPath); !os.IsNotExist(err) {
-		t.Fatalf("expected no cache file for a stream stopped before EOF, stat err = %v", err)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		client.dlMu.Lock()
+		running := len(client.downloads)
+		client.dlMu.Unlock()
+		entries, _ := os.ReadDir(cacheDir)
+		if running == 0 && len(entries) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("abandoned download still running (%d) or left files %v", running, entries)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	entries, err := os.ReadDir(dir)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	again, err := client.OpenStream(ctx, watchURL)
 	if err != nil {
-		t.Fatalf("read cache dir: %v", err)
+		t.Fatalf("OpenStream after abandon: %v (process slot not released?)", err)
 	}
-	if len(entries) != 0 {
-		t.Fatalf("expected temp file to be cleaned up, got %v", entries)
+	defer func() { _ = again.Close() }()
+	for runCount(t, runs) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("yt-dlp ran %d times, want a fresh download after the old one was stopped", runCount(t, runs))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestStreamReadStopsWithContext(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	ytDlp, _ := fakeYtDlp(t, "exec sleep 30")
+	client := New(Options{YtDlpPath: ytDlp, MaxProcesses: 1})
+	client.linger = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	stream, err := client.OpenStream(ctx, "https://www.youtube.com/watch?v=test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Close() }()
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+	if _, err := stream.Read(make([]byte, 8)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Read() error = %v, want context.Canceled once the caller gives up", err)
 	}
 }
 

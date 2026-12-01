@@ -16,7 +16,6 @@ import (
 
 	"github.com/krezh/noctune/internal/config"
 	"github.com/krezh/noctune/internal/player"
-	"github.com/krezh/noctune/web"
 )
 
 func TestRequireSameOrigin(t *testing.T) {
@@ -209,17 +208,21 @@ func TestHistorySectionChanged(t *testing.T) {
 	}
 }
 
+func parseTestTemplates(t *testing.T) *template.Template {
+	t.Helper()
+	tmpl, err := parseTemplates()
+	if err != nil {
+		t.Fatalf("parse templates: %v", err)
+	}
+	return tmpl
+}
+
 // go build can't catch a broken html/template — templates are parsed at
 // runtime, not compiled. This exercises every named template with
 // representative data so a bad {{}} fails `go test` instead of a live
 // request.
 func TestTemplatesParseAndExecute(t *testing.T) {
-	tmpl, err := template.New("").Funcs(template.FuncMap{
-		"inc": func(i int) int { return i + 1 },
-	}).ParseFS(web.Templates, "templates/*.html")
-	if err != nil {
-		t.Fatalf("parse templates: %v", err)
-	}
+	tmpl := parseTestTemplates(t)
 
 	track := &player.Track{
 		ID:         "t1",
@@ -234,7 +237,10 @@ func TestTemplatesParseAndExecute(t *testing.T) {
 
 	panel := PanelData{
 		GuildID:           "123",
+		GuildName:         "Test Guild",
 		Channels:          []ChannelView{{ID: "c1", Name: "General"}},
+		VoiceChannelName:  "General",
+		Listeners:         []ListenerView{{Name: "ada", Initial: "A"}, {Name: "bo", AvatarURL: "https://cdn.discordapp.com/avatars/1/abc.png", Initial: "B"}},
 		ShowChannelPicker: true,
 		State: player.State{
 			GuildID:        "123",
@@ -287,12 +293,11 @@ func TestTemplatesParseAndExecute(t *testing.T) {
 			Session *SessionView
 		}{Bot: bot, Guild: GuildView{ID: "123", Name: "Test Guild"}, Guilds: []GuildView{{ID: "123", Name: "Test Guild"}}, Panel: panel, Session: loggedInSession}},
 		{"panel-shell", panel},
-		{"panel-inner", panel},
-		{"panel-inner", PanelData{GuildID: "123", State: player.State{Status: player.StatusIdle, Loop: player.LoopOff}}}, // empty queue, no current track
-		{"panel-inner", PanelData{GuildID: "123", State: player.State{
+		{"panel-shell", PanelData{GuildID: "123", State: player.State{Status: player.StatusIdle, Loop: player.LoopOff}}}, // empty queue, no current track
+		{"panel-shell", PanelData{GuildID: "123", State: player.State{
 			VoiceChannelID: "c1", Status: player.StatusLoading, Volume: 100, Loop: player.LoopOff, Current: track,
-		}}}, // track dequeued but not yet playing — no Progress
-		{"panel-inner", PanelData{
+		}}}, // track dequeued but not yet playing
+		{"panel-shell", PanelData{
 			GuildID: "123",
 			State: player.State{
 				VoiceChannelID: "c1", Status: player.StatusPaused, Volume: 100, Loop: player.LoopOff,
@@ -300,11 +305,12 @@ func TestTemplatesParseAndExecute(t *testing.T) {
 			},
 			Progress: computeProgress(player.State{Status: player.StatusPaused, Current: track, Position: 90 * time.Second}),
 		}}, // paused mid-track, with a populated progress bar
-		{"panel-media", panel},       // rendered on its own by handleEvents when mediaSectionChanged
-		{"panel-controls", panel},    // rendered on its own by handleEvents when playerSectionChanged
-		{"panel-status-text", panel}, // the small #status-volume/#status-loop spans, same trigger as panel-controls
-		{"panel-queue", panel},       // rendered on its own by handleEvents on every notify, queue-only or not
-		{"panel-controls", func() PanelData { p := panel; p.ShowChannelPicker = false; return p }()}, // Discord OAuth session: "join my channel" button instead of the dropdown
+		{"panel-header", panel},   // rendered on its own by handleEvents when the voice channel or its listeners change
+		{"panel-media", panel},    // rendered on its own by handleEvents when mediaSectionChanged
+		{"panel-controls", panel}, // rendered on its own by handleEvents when playerSectionChanged
+		{"panel-queue", panel},    // rendered on its own by handleEvents on every notify, queue-only or not
+		{"panel-header", func() PanelData { p := panel; p.State.VoiceChannelID = ""; return p }()},                              // not connected, channel picker
+		{"panel-header", func() PanelData { p := panel; p.State.VoiceChannelID = ""; p.ShowChannelPicker = false; return p }()}, // not connected, Discord OAuth session: "join my channel" button
 	}
 
 	for _, tc := range cases {
@@ -345,16 +351,100 @@ func TestTemplatesParseAndExecute(t *testing.T) {
 	}
 	historyHTML := historyBuf.String()
 	for _, want := range []string{
-		"History (1)",
+		"History<span>1</span>",
 		"/g/123/history?cursor=1&day=2026-11-30&order=asc&last=2026-11-30",
 		"Yesterday · Mon 30 Nov",
-		`<time class="played-at"`,
+		`<time class="t played-at"`,
 		">21:42</time>",
 		`class="day active"`,
-		`class="filter-chip"`,
+		`aria-checked="true" hx-get="/g/123/history/view?day=2026-11-30&order=asc"`,
 	} {
 		if !strings.Contains(historyHTML, want) {
 			t.Errorf("panel-history output missing %q, got: %s", want, historyHTML)
+		}
+	}
+}
+
+func TestPanelHeaderShowsVoiceChannel(t *testing.T) {
+	tmpl := parseTestTemplates(t)
+	panel := PanelData{
+		GuildID:          "123",
+		GuildName:        "Test Guild",
+		VoiceChannelName: "lounge",
+		Listeners:        []ListenerView{{Name: "ada", Initial: "A"}, {Name: "bo", Initial: "B"}, {Name: "cy", Initial: "C"}},
+		State:            player.State{VoiceChannelID: "c1"},
+	}
+	var buf strings.Builder
+	if err := tmpl.ExecuteTemplate(&buf, "panel-header", panel); err != nil {
+		t.Fatalf("render panel-header: %v", err)
+	}
+	for _, want := range []string{"in #lounge", "3 listening", `hx-post="/g/123/leave"`} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("panel-header missing %q, got: %s", want, buf.String())
+		}
+	}
+
+	panel.State.VoiceChannelID = ""
+	buf.Reset()
+	if err := tmpl.ExecuteTemplate(&buf, "panel-header", panel); err != nil {
+		t.Fatalf("render panel-header: %v", err)
+	}
+	if !strings.Contains(buf.String(), "Join my channel") || strings.Contains(buf.String(), "listening") {
+		t.Errorf("disconnected panel-header should offer Join and no listeners, got: %s", buf.String())
+	}
+}
+
+func TestQueueTotal(t *testing.T) {
+	cases := []struct {
+		lengths []time.Duration
+		want    string
+	}{
+		{nil, ""},
+		{[]time.Duration{20 * time.Second}, "<1m"},
+		{[]time.Duration{3*time.Minute + 40*time.Second, 4 * time.Minute}, "8m"},
+		{[]time.Duration{48 * time.Minute, 55*time.Minute + 40*time.Second, 3 * time.Minute, 3*time.Minute + 22*time.Second, -time.Second}, "1h 50m"},
+	}
+	for _, tc := range cases {
+		var queue []*player.Track
+		for _, d := range tc.lengths {
+			queue = append(queue, &player.Track{Duration: d})
+		}
+		if got := (PanelData{State: player.State{Queue: queue}}).QueueTotal(); got != tc.want {
+			t.Errorf("QueueTotal(%v) = %q, want %q", tc.lengths, got, tc.want)
+		}
+	}
+}
+
+func TestHeaderKeyTracksListeners(t *testing.T) {
+	base := PanelData{State: player.State{VoiceChannelID: "c1"}, VoiceChannelName: "lounge", Listeners: []ListenerView{{Name: "ada"}}}
+	joined := base
+	joined.Listeners = append([]ListenerView{{Name: "bo"}}, base.Listeners...)
+	if headerKey(base) == headerKey(joined) {
+		t.Error("headerKey did not change when someone joined the channel")
+	}
+	moved := base
+	moved.State.VoiceChannelID = "c2"
+	if headerKey(base) == headerKey(moved) {
+		t.Error("headerKey did not change when the bot moved channel")
+	}
+	same := base
+	same.Listeners = []ListenerView{{Name: "ada"}}
+	if headerKey(base) != headerKey(same) {
+		t.Error("headerKey changed although nothing shown did")
+	}
+}
+
+func TestListenerAvatarURLPassesAvatarProxy(t *testing.T) {
+	url := discordAvatarURL("115912935561363457", "a_0123abcd")
+	if !discordAvatarURLPattern.MatchString(url) {
+		t.Fatalf("listener avatar URL %q would be rejected by /avatar", url)
+	}
+}
+
+func TestInitial(t *testing.T) {
+	for in, want := range map[string]string{"alfred": "A", "Öland": "Ö", "": "?"} {
+		if got := initial(in); got != want {
+			t.Errorf("initial(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

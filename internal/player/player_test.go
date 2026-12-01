@@ -2,6 +2,7 @@ package player
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"slices"
 	"sync/atomic"
@@ -664,5 +665,95 @@ func TestPlayNextMovesToFront(t *testing.T) {
 	}
 	if err := gp.PlayNext("missing"); err == nil {
 		t.Fatal("PlayNext(missing) succeeded, want error")
+	}
+}
+
+type stopRecordingHandle struct {
+	blockingPlaybackHandle
+	stopped bool
+}
+
+func (h *stopRecordingHandle) Stop() { h.stopped = true }
+
+func TestSeekRestartsCurrentTrackAtPosition(t *testing.T) {
+	handle := &stopRecordingHandle{blockingPlaybackHandle: blockingPlaybackHandle{done: make(chan error, 1)}}
+	current := &Track{ID: "current", Duration: 3 * time.Minute}
+	gp := newQueueTestPlayer(current, &Track{ID: "next"})
+	gp.handle = handle
+	gp.status = StatusPlaying
+	gp.loop = LoopTrack
+
+	if err := gp.Seek(90 * time.Second); err != nil {
+		t.Fatalf("Seek: %v", err)
+	}
+	if !handle.stopped {
+		t.Fatal("Seek did not stop the running playback")
+	}
+	st := gp.Snapshot()
+	if st.Status != StatusLoading {
+		t.Fatalf("status = %q, want %q", st.Status, StatusLoading)
+	}
+	if st.Position != 90*time.Second {
+		t.Fatalf("position while reloading = %v, want 1m30s", st.Position)
+	}
+	if got := []string{st.Queue[0].ID, st.Queue[1].ID}; got[0] != "current" || got[1] != "next" || len(st.Queue) != 2 {
+		t.Fatalf("queue = %v, want [current next]", got)
+	}
+	if current.startAt != 90*time.Second || current.startPaused || !current.resumed {
+		t.Fatalf("track restart = (%v, paused %v, resumed %v), want (1m30s, false, true)", current.startAt, current.startPaused, current.resumed)
+	}
+	if gp.finishPlayback(handle, current, 0, nil) {
+		t.Fatal("the stopped playback's completion was accepted and would apply loop mode again")
+	}
+	if len(gp.Snapshot().Queue) != 2 {
+		t.Fatal("the stopped playback's completion requeued the track")
+	}
+}
+
+func TestSeekKeepsPausedTrackPaused(t *testing.T) {
+	handle := &stopRecordingHandle{blockingPlaybackHandle: blockingPlaybackHandle{done: make(chan error, 1)}}
+	current := &Track{ID: "current", Duration: time.Minute}
+	gp := newQueueTestPlayer(current)
+	gp.handle = handle
+	gp.status = StatusPaused
+
+	if err := gp.Seek(5 * time.Minute); err != nil {
+		t.Fatalf("Seek: %v", err)
+	}
+	if !current.startPaused {
+		t.Fatal("seeking a paused track would resume it")
+	}
+	if current.startAt != 59*time.Second {
+		t.Fatalf("startAt = %v, want the position clamped to 59s", current.startAt)
+	}
+}
+
+func TestSeekNeedsPlayingTrackWithLength(t *testing.T) {
+	gp := newQueueTestPlayer(&Track{ID: "current", Duration: time.Minute})
+	if err := gp.Seek(time.Second); err == nil {
+		t.Fatal("Seek succeeded with nothing playing")
+	}
+	gp = newQueueTestPlayer(&Track{ID: "live"})
+	gp.handle = &stopRecordingHandle{blockingPlaybackHandle: blockingPlaybackHandle{done: make(chan error, 1)}}
+	if err := gp.Seek(time.Second); err == nil {
+		t.Fatal("Seek succeeded on a track with no known length")
+	}
+}
+
+func TestShuffleKeepsEveryTrack(t *testing.T) {
+	var queue []*Track
+	for i := range 20 {
+		queue = append(queue, &Track{ID: fmt.Sprintf("t%d", i)})
+	}
+	gp := newQueueTestPlayer(nil, slices.Clone(queue)...)
+	gp.Shuffle()
+	got := gp.Snapshot().Queue
+	if len(got) != len(queue) {
+		t.Fatalf("queue length = %d, want %d", len(got), len(queue))
+	}
+	for _, want := range queue {
+		if !slices.Contains(got, want) {
+			t.Fatalf("track %s missing after shuffle", want.ID)
+		}
 	}
 }

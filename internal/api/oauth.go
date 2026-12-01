@@ -41,7 +41,12 @@ func (u discordUser) avatarURL() string {
 	if u.Avatar == "" {
 		return ""
 	}
-	return fmt.Sprintf("https://cdn.discordapp.com/avatars/%s/%s.png", u.ID, u.Avatar)
+	return discordAvatarURL(u.ID, u.Avatar)
+}
+
+// discordAvatarURL is a user's avatar in the plain form /avatar accepts.
+func discordAvatarURL(userID, hash string) string {
+	return fmt.Sprintf("https://cdn.discordapp.com/avatars/%s/%s.png", userID, hash)
 }
 
 type discordGuild struct {
