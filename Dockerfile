@@ -10,7 +10,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/noctune ./cmd/noct
 
 FROM alpine:latest AS runtime
 COPY requirements.txt .
-RUN apk add --no-cache ffmpeg python3 py3-pip ca-certificates && \
+RUN apk add --no-cache ffmpeg nodejs python3 py3-pip ca-certificates && \
     pip3 install --no-cache-dir --break-system-packages -r requirements.txt && \
     rm requirements.txt && \
     addgroup -S noctune && adduser -S noctune -G noctune

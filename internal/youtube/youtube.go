@@ -27,6 +27,13 @@ import (
 	"time"
 )
 
+// jsRuntime is the JavaScript runtime yt-dlp uses to solve YouTube's
+// player challenges (via yt-dlp-ejs). yt-dlp only enables deno by default;
+// the container image ships node, so it has to be enabled explicitly.
+// Without a runtime, YouTube intermittently leaves no playable formats and
+// yt-dlp fails with "Requested format is not available".
+const jsRuntime = "node"
+
 type Options struct {
 	YtDlpPath     string
 	CacheDir      string
@@ -317,11 +324,10 @@ func (c *Client) OpenStream(ctx context.Context, watchURL string) (io.ReadCloser
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, c.ytDlpPath,
-		"--extractor-args", "youtube:player_client=web_embedded,android",
+		"--js-runtimes", jsRuntime,
 		"-f", "bestaudio/best",
 		"-o", "-",
 		"--no-playlist",
-		"--no-warnings",
 		"--quiet",
 		watchURL,
 	)
@@ -572,9 +578,8 @@ func (c *Client) run(ctx context.Context, target string) (*Result, error) {
 	cmd := exec.CommandContext(ctx, c.ytDlpPath,
 		"-j",
 		"--no-playlist",
-		"--no-warnings",
 		"--skip-download",
-		"--extractor-args", "youtube:player_client=web_embedded,android",
+		"--js-runtimes", jsRuntime,
 		target,
 	)
 	var stdout, stderr bytes.Buffer

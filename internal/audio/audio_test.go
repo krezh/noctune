@@ -49,6 +49,9 @@ func TestPlayReportsFFmpegFailure(t *testing.T) {
 	if _, err := h.ProvideOpusFrame(); err == nil || !strings.Contains(err.Error(), "encoder failed") {
 		t.Fatalf("ProvideOpusFrame() error = %v, want ffmpeg failure", err)
 	}
+	if _, err := h.ProvideOpusFrame(); err != io.EOF {
+		t.Fatalf("second ProvideOpusFrame() error = %v, want EOF after the failure was reported once", err)
+	}
 	if err := <-h.Done(); err == nil || !strings.Contains(err.Error(), "encoder failed") {
 		t.Fatalf("Done() error = %v, want ffmpeg failure", err)
 	}

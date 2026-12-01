@@ -376,14 +376,7 @@ func (h *Handle) ProvideOpusFrame() ([]byte, error) {
 	select {
 	case frame, ok := <-h.frames:
 		if !ok {
-			h.readErrMu.Lock()
-			err := h.readErr
-			h.readErrMu.Unlock()
-			h.complete(err)
-			if err != nil {
-				return nil, err
-			}
-			return nil, io.EOF
+			return nil, h.finished()
 		}
 		h.position.Add(int64(frameDuration))
 		if h.framesSent.Add(1) == 1 {
@@ -402,14 +395,7 @@ func (h *Handle) ProvideOpusFrame() ([]byte, error) {
 	select {
 	case frame, ok := <-h.frames:
 		if !ok {
-			h.readErrMu.Lock()
-			err := h.readErr
-			h.readErrMu.Unlock()
-			h.complete(err)
-			if err != nil {
-				return nil, err
-			}
-			return nil, io.EOF
+			return nil, h.finished()
 		}
 		slog.Debug("audio: starvation recovered", "count", n, "after", time.Since(t0).Round(time.Millisecond))
 		h.position.Add(int64(frameDuration))
@@ -420,6 +406,22 @@ func (h *Handle) ProvideOpusFrame() ([]byte, error) {
 	case <-h.stopCh:
 		return nil, io.EOF
 	}
+}
+
+// finished reports the end of the frame stream. The voice connection keeps
+// polling a provider after it runs dry and logs every non-EOF error it
+// gets, so a failed track's error is returned exactly once and every later
+// call sees io.EOF.
+func (h *Handle) finished() error {
+	h.readErrMu.Lock()
+	err := h.readErr
+	h.readErr = nil
+	h.readErrMu.Unlock()
+	h.complete(err)
+	if err != nil {
+		return err
+	}
+	return io.EOF
 }
 
 // Close implements voice.OpusFrameProvider. It's called by the voice

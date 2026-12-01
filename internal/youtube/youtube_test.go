@@ -48,7 +48,7 @@ func TestOpenStreamReportsProcessFailureWithStderrBeforeEOF(t *testing.T) {
 	}
 }
 
-func TestOpenStreamPassesExtractorArgs(t *testing.T) {
+func TestOpenStreamEnablesJSRuntime(t *testing.T) {
 	dir := t.TempDir()
 	ytDlp := filepath.Join(dir, "yt-dlp")
 	if err := os.WriteFile(ytDlp, []byte("#!/bin/sh\necho \"$*\"\n"), 0o755); err != nil {
@@ -65,8 +65,11 @@ func TestOpenStreamPassesExtractorArgs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read stream: %v", err)
 	}
-	if !strings.Contains(string(out), "youtube:player_client=web_embedded,android") {
-		t.Errorf("OpenStream did not pass expected extractor args, got: %s", string(out))
+	if !strings.Contains(string(out), "--js-runtimes "+jsRuntime) {
+		t.Errorf("OpenStream did not enable the %s JS runtime, got: %s", jsRuntime, string(out))
+	}
+	if strings.Contains(string(out), "player_client") {
+		t.Errorf("OpenStream should leave player client selection to yt-dlp, got: %s", string(out))
 	}
 }
 
