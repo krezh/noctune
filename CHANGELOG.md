@@ -7,6 +7,13 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.3.5](https://github.com/krezh/noctune/compare/0.3.4...0.3.5) (2026-12-01)
+
+
+### Features
+
+* **web:** move the history day strip onto the day heading line ([d1f1af3](https://github.com/krezh/noctune/commit/d1f1af305500230a9e91c7ab0e9b052560f313a2))
+
 ## [0.3.4](https://github.com/krezh/noctune/compare/0.3.3...0.3.4) (2026-12-01)
 
 
