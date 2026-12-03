@@ -7,6 +7,14 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.3.6](https://github.com/krezh/noctune/compare/0.3.5...0.3.6) (2026-12-03)
+
+
+### Bug Fixes
+
+* **player:** rejoin voice instead of skipping the queue when the connection dies ([de08059](https://github.com/krezh/noctune/commit/de08059f47c324c69746184a8de0346c57e1ba8d))
+* **web:** morph live updates in place and fix the queue row menu ([6a681d6](https://github.com/krezh/noctune/commit/6a681d6a987b069fff35f28495d70367daff7919))
+
 ## [0.3.5](https://github.com/krezh/noctune/compare/0.3.4...0.3.5) (2026-12-01)
 
 
