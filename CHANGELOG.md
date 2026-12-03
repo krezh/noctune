@@ -7,6 +7,13 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.3.7](https://github.com/krezh/noctune/compare/0.3.6...0.3.7) (2026-12-03)
+
+
+### Bug Fixes
+
+* **web:** stop live updates from turning one control into another ([c33ef51](https://github.com/krezh/noctune/commit/c33ef5150e4040a362a3c201fd41be891e9a0645))
+
 ## [0.3.6](https://github.com/krezh/noctune/compare/0.3.5...0.3.6) (2026-12-03)
 
 
