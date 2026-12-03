@@ -2,6 +2,7 @@ package player
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -755,5 +756,80 @@ func TestShuffleKeepsEveryTrack(t *testing.T) {
 		if !slices.Contains(got, want) {
 			t.Fatalf("track %s missing after shuffle", want.ID)
 		}
+	}
+}
+
+func TestVoiceLossRequeuesTrackAndRejoins(t *testing.T) {
+	lost := &blockingVoiceConn{openStarted: make(chan struct{}), openRelease: make(chan struct{})}
+	fresh := &blockingVoiceConn{openStarted: make(chan struct{}), openRelease: make(chan struct{})}
+	close(fresh.openRelease)
+	handle := &positionHandle{blockingPlaybackHandle: blockingPlaybackHandle{done: make(chan error, 1)}, pos: 42 * time.Second}
+	current := &Track{ID: "current", Title: "Current"}
+	gp := &GuildPlayer{
+		GuildID:          "123",
+		createVoiceConn:  func(snowflake.ID) voiceConnection { return fresh },
+		cfg:              &config.Config{IdleDisconnectSeconds: 0},
+		voiceConn:        lost,
+		voiceChannelID:   "456",
+		handle:           handle,
+		current:          current,
+		status:           StatusPlaying,
+		playbackGen:      3,
+		queue:            []*Track{{ID: "next"}},
+		subs:             make(map[chan State]struct{}),
+		playSignal:       make(chan struct{}, 1),
+		stopLoopCh:       make(chan struct{}),
+		loopDone:         make(chan struct{}),
+		resolutionCancel: make(map[uint64]context.CancelFunc),
+	}
+	gp.startOnce.Do(func() { gp.loopStarted = true })
+	t.Cleanup(func() { close(gp.stopLoopCh) })
+
+	gp.handleVoiceLost(handle, current, 3, lost)
+
+	gp.mu.Lock()
+	queueOK := len(gp.queue) == 2 && gp.queue[0] == current && gp.queue[1].ID == "next"
+	dropped := gp.voiceConn == nil && gp.voiceChannelID == "" && gp.handle == nil
+	gp.mu.Unlock()
+	if !queueOK {
+		t.Fatal("interrupted track was not put back at the front of the queue")
+	}
+	if current.startAt != 42*time.Second || !current.resumed {
+		t.Fatalf("requeued track startAt/resumed = %v/%v, want 42s/true", current.startAt, current.resumed)
+	}
+	if !dropped {
+		t.Fatal("dead voice connection was kept")
+	}
+	if got := lost.closed.Load(); got != 1 {
+		t.Fatalf("lost connection closed %d times, want 1", got)
+	}
+
+	select {
+	case <-fresh.openStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("player did not rejoin after losing its voice connection")
+	}
+	deadline := time.Now().Add(time.Second)
+	for gp.Snapshot().VoiceChannelID != "456" {
+		if time.Now().After(deadline) {
+			t.Fatalf("VoiceChannelID = %q after rejoin, want 456", gp.Snapshot().VoiceChannelID)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestVoiceLossRejoinYieldsToLeave(t *testing.T) {
+	gp := &GuildPlayer{
+		GuildID:          "123",
+		createVoiceConn:  func(snowflake.ID) voiceConnection { panic("rejoined after Leave") },
+		subs:             make(map[chan State]struct{}),
+		restoreChannelID: "456",
+		resolutionCancel: make(map[uint64]context.CancelFunc),
+	}
+	if err := gp.Leave(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gp.join(context.Background(), "456", true); !errors.Is(err, errRejoinAbandoned) {
+		t.Fatalf("join(rejoin) after Leave = %v, want errRejoinAbandoned", err)
 	}
 }

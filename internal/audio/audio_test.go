@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -165,6 +166,25 @@ func TestDoneWaitsForBufferedFrames(t *testing.T) {
 	if _, err := h.ProvideOpusFrame(); err != io.EOF {
 		t.Fatalf("ProvideOpusFrame() error = %v, want EOF", err)
 	}
+	if err := <-h.Done(); err != nil {
+		t.Fatalf("Done() error = %v, want nil", err)
+	}
+}
+
+func TestCloseReportsProviderClosed(t *testing.T) {
+	h := &Handle{stopCh: make(chan struct{}), doneCh: make(chan error, 1), cleanupDone: make(chan struct{})}
+	h.Close()
+	close(h.cleanupDone)
+	if err := <-h.Done(); !errors.Is(err, ErrProviderClosed) {
+		t.Fatalf("Done() error = %v, want ErrProviderClosed", err)
+	}
+}
+
+func TestCloseAfterStopKeepsStopResult(t *testing.T) {
+	h := &Handle{stopCh: make(chan struct{}), doneCh: make(chan error, 1), cleanupDone: make(chan struct{})}
+	h.Stop()
+	h.Close()
+	close(h.cleanupDone)
 	if err := <-h.Done(); err != nil {
 		t.Fatalf("Done() error = %v, want nil", err)
 	}

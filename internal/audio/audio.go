@@ -424,10 +424,16 @@ func (h *Handle) finished() error {
 	return io.EOF
 }
 
+// ErrProviderClosed is what Done reports when the voice connection dropped
+// the track itself rather than the track ending or being stopped: disgo
+// closes a frame provider when its UDP socket or voice gateway goes away.
+var ErrProviderClosed = errors.New("voice connection closed the audio provider")
+
 // Close implements voice.OpusFrameProvider. It's called by the voice
-// connection when this provider is replaced or the connection closes.
+// connection when this provider is replaced or the connection closes. A
+// track that already ended or was stopped keeps the result it had.
 func (h *Handle) Close() {
-	h.Stop()
+	h.stop(ErrProviderClosed)
 }
 
 func (h *Handle) Pause() {
@@ -472,6 +478,10 @@ func (h *Handle) SetVolume(pct int) error {
 // so a readLoop goroutine blocked reading a packet from a stalled process
 // unblocks immediately instead of waiting for it to notice stopCh.
 func (h *Handle) Stop() {
+	h.stop(nil)
+}
+
+func (h *Handle) stop(result error) {
 	h.stopOnce.Do(func() {
 		close(h.stopCh)
 		if h.cmd != nil && h.cmd.Process != nil {
@@ -479,7 +489,7 @@ func (h *Handle) Stop() {
 		}
 		go func() {
 			<-h.cleanupDone
-			h.complete(nil)
+			h.complete(result)
 		}()
 	})
 }

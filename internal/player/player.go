@@ -285,12 +285,25 @@ func (m *Manager) Close(ctx context.Context) error {
 }
 
 func (gp *GuildPlayer) Join(ctx context.Context, channelID string) error {
+	return gp.join(ctx, channelID, false)
+}
+
+var errRejoinAbandoned = errors.New("voice rejoin no longer wanted")
+
+// join connects to channelID. A rejoin only goes ahead while the player is
+// still disconnected and waiting to get back into that channel, so a Leave
+// or a Join elsewhere in the meantime wins.
+func (gp *GuildPlayer) join(ctx context.Context, channelID string, rejoin bool) error {
 	if err := gp.lockVoiceTransition(ctx); err != nil {
 		return err
 	}
 	defer gp.voiceMu.Unlock()
 
 	gp.mu.Lock()
+	if rejoin && (gp.closed || gp.voiceConn != nil || gp.restoreChannelID != channelID) {
+		gp.mu.Unlock()
+		return errRejoinAbandoned
+	}
 	if gp.closed {
 		gp.mu.Unlock()
 		return fmt.Errorf("player is closed")
@@ -1019,12 +1032,94 @@ func (gp *GuildPlayer) playbackLoop() {
 
 		playErr := <-handle.Done()
 		trackCancel()
+		if errors.Is(playErr, audio.ErrProviderClosed) {
+			gp.handleVoiceLost(handle, track, playbackGen, voiceConn)
+			continue
+		}
 		if playErr != nil {
 			log.Printf("noctune: playback error for %q: %v", track.Title, playErr)
 		}
 
 		gp.finishPlayback(handle, track, playbackGen, playErr)
 	}
+}
+
+const (
+	voiceRejoinAttempts     = 5
+	voiceRejoinInitialDelay = time.Second
+	voiceRejoinTimeout      = 20 * time.Second
+)
+
+// handleVoiceLost recovers from the voice connection dropping a track out
+// from under it (its gateway or UDP socket died, or disgo gave up
+// reconnecting). Treating that as the track finishing would burn through
+// the whole queue in silence, so instead the track goes back to the front
+// of the queue where it stopped, the dead connection is discarded, and the
+// player rejoins the same channel.
+func (gp *GuildPlayer) handleVoiceLost(handle playbackHandle, track *Track, playbackGen uint64, conn voiceConnection) {
+	gp.voiceMu.Lock()
+	gp.mu.Lock()
+	if gp.playbackGen != playbackGen || gp.handle != handle {
+		gp.mu.Unlock()
+		gp.voiceMu.Unlock()
+		return
+	}
+	track.startAt = handle.Position()
+	track.startPaused = gp.status == StatusPaused
+	track.resumed = true
+	gp.queue = append([]*Track{track}, gp.queue...)
+	gp.handle = nil
+	gp.trackCancel = nil
+	gp.playbackGen++
+	if gp.voiceConn != conn {
+		gp.mu.Unlock()
+		gp.voiceMu.Unlock()
+		gp.notify()
+		return
+	}
+	channelID := gp.voiceChannelID
+	gp.voiceConn = nil
+	gp.voiceChannelID = ""
+	gp.restoreChannelID = channelID
+	gp.current = nil
+	gp.status = StatusIdle
+	gp.mu.Unlock()
+	gp.voiceMu.Unlock()
+
+	log.Printf("noctune: guild %s: voice connection lost during %q, rejoining channel %s", gp.GuildID, track.Title, channelID)
+	closeVoiceConnection(conn)
+	gp.notify()
+	go gp.rejoin(channelID)
+}
+
+func (gp *GuildPlayer) rejoin(channelID string) {
+	delay := voiceRejoinInitialDelay
+	for attempt := 1; attempt <= voiceRejoinAttempts; attempt++ {
+		select {
+		case <-time.After(delay):
+		case <-gp.stopLoopCh:
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), voiceRejoinTimeout)
+		err := gp.join(ctx, channelID, true)
+		cancel()
+		switch {
+		case err == nil:
+			log.Printf("noctune: guild %s: rejoined voice channel %s", gp.GuildID, channelID)
+			return
+		case errors.Is(err, errRejoinAbandoned):
+			return
+		}
+		log.Printf("noctune: guild %s: rejoin voice channel %s (attempt %d/%d): %v", gp.GuildID, channelID, attempt, voiceRejoinAttempts, err)
+		delay *= 2
+	}
+
+	gp.mu.Lock()
+	if gp.voiceConn == nil && gp.restoreChannelID == channelID {
+		gp.restoreChannelID = ""
+	}
+	gp.mu.Unlock()
+	log.Printf("noctune: guild %s: giving up rejoining voice channel %s; the queue is kept for the next join", gp.GuildID, channelID)
 }
 
 func (gp *GuildPlayer) finishPlayback(handle playbackHandle, track *Track, playbackGen uint64, playErr error) bool {
