@@ -156,6 +156,7 @@
 <link rel="icon" type="image/png" href="{{.Bot.Icon}}">
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/htmx.min.js"></script>
+<script src="/static/idiomorph-ext.min.js"></script>
 <script src="/static/sse.js"></script>
 <script src="/static/app.js" defer></script>
 </head>
@@ -172,12 +173,15 @@
 {{/*
   panel-shell owns the EventSource and is never replaced. Every SSE
   message lands in #sse-sink with hx-swap="none", so only its out-of-band
-  fragments apply: each section below carries hx-swap-oob and replaces
-  itself by id. POST action handlers return 204 — they only trigger state
+  fragments apply: each section below carries hx-swap-oob="morph" and is
+  morphed into the live page by id, so only what actually changed is
+  touched. POST action handlers return 204 — they only trigger state
   changes; the SSE stream is the single source of truth for what renders.
+  The queue's row menu lives here, outside the scrolling queue, and is
+  pointed at whichever row opened it.
 */}}
 {{define "panel-shell"}}
-<main class="gmain" hx-ext="sse" sse-connect="/g/{{.GuildID}}/events">
+<main class="gmain" hx-ext="sse, morph" sse-connect="/g/{{.GuildID}}/events">
   <div id="sse-sink" sse-swap="message" hx-swap="none" hidden></div>
   {{template "panel-header" .}}
   <section class="left">
@@ -188,11 +192,16 @@
     {{template "panel-history" .}}
   </section>
   {{template "panel-queue" .}}
+  <div id="queue-menu" class="menu" role="menu" aria-label="Track actions" hidden>
+    <form hx-post="/g/{{.GuildID}}/queue/next"><input type="hidden" name="id"><button type="submit" role="menuitem" data-act="next">Play next</button></form>
+    <form hx-post="/g/{{.GuildID}}/queue/play"><input type="hidden" name="id"><button type="submit" role="menuitem">Play now</button></form>
+    <form hx-post="/g/{{.GuildID}}/queue/remove"><input type="hidden" name="id"><button type="submit" role="menuitem" class="rm">Remove</button></form>
+  </div>
 </main>
 {{end}}
 
 {{define "panel-header"}}
-<header class="gh" id="guild-header" hx-swap-oob="true">
+<header class="gh" id="guild-header" hx-swap-oob="morph">
   <h1>{{.GuildName}}</h1>
   {{if .State.VoiceChannelID}}
   <div class="vc">
@@ -228,11 +237,14 @@
   next to panel-controls. The progress bar animates --p from 0% to 100%
   over the track's length, seeded with a negative delay so it starts at
   the current position and needs no polling. The mini player for narrow
-  screens rides along as a second out-of-band fragment.
+  screens rides along as a second out-of-band fragment. The art and the
+  bar carry ids keyed on what they show, so a morph swaps in a fresh
+  element (replaying the reveal, restarting the bar's animation) when that
+  changes instead of patching the old one in place.
 */}}
 {{define "panel-media"}}
-<div id="np-media" class="np-media" hx-swap-oob="true">
-  {{with .State.Current}}{{if .ArtworkURL}}<img class="art" src="{{.ArtworkURL}}" alt="">{{else}}<div class="art art-empty"></div>{{end}}{{else}}<div class="art art-empty"></div>{{end}}
+<div id="np-media" class="np-media" hx-swap-oob="morph">
+  {{with .State.Current}}{{if .ArtworkURL}}<img class="art" id="art-{{.ID}}" src="{{.ArtworkURL}}" alt="">{{else}}<div class="art art-empty"></div>{{end}}{{else}}<div class="art art-empty"></div>{{end}}
   <div class="info">
     <div class="status st-{{.State.Status}}">
       {{template "icon-eq" .State.Status}}
@@ -248,6 +260,7 @@
     {{if .Progress.Visible}}
     <div class="prog">
       <div class="bar{{if .Progress.Playing}} is-playing{{end}}{{if .Progress.Seekable}} seekable{{end}}"
+           id="bar-{{with .State.Current}}{{.ID}}{{end}}-{{.State.Status}}-{{.Progress.PositionSeconds}}"
            style="--dur: {{.Progress.TotalSeconds}}s; --delay: -{{.Progress.PositionSeconds}}s;"
            data-total="{{.Progress.TotalSeconds}}" data-position="{{.Progress.PositionSeconds}}"
            data-seek-url="/g/{{.GuildID}}/seek"
@@ -262,9 +275,9 @@
     {{end}}
   </div>
 </div>
-<div id="mini" class="mini{{if .State.Current}} has-track{{end}}" hx-swap-oob="true">
+<div id="mini" class="mini{{if .State.Current}} has-track{{end}}" hx-swap-oob="morph">
   {{with .State.Current}}
-  {{if .ArtworkURL}}<img class="mini-art" src="{{.ArtworkURL}}" alt="">{{else}}<span class="mini-art"></span>{{end}}
+  {{if .ArtworkURL}}<img class="mini-art" id="mini-art-{{.ID}}" src="{{.ArtworkURL}}" alt="">{{else}}<span class="mini-art"></span>{{end}}
   <div class="mini-title">{{.Title}}</div>
   {{end}}
   {{if .State.Current}}
@@ -280,7 +293,7 @@
 {{end}}
 
 {{define "panel-controls"}}
-<div id="np-controls" class="np-controls" hx-swap-oob="true">
+<div id="np-controls" class="np-controls" hx-swap-oob="morph">
   <div class="tx">
     <form hx-post="/g/{{.GuildID}}/stop"><button type="submit" class="ib stop" aria-label="Stop"{{if not .State.Current}} disabled{{end}}>{{template "icon-stop"}}</button></form>
     {{if eq .State.Status "loading"}}
@@ -326,7 +339,7 @@
 {{end}}
 
 {{define "panel-queue"}}
-<aside id="queue-section" class="queue" aria-label="Queue" hx-swap-oob="true">
+<aside id="queue-section" class="queue" aria-label="Queue" hx-swap-oob="morph">
   <div class="qh">
     <h2>Up next{{if .State.Queue}}<span>{{len .State.Queue}}</span>{{end}}</h2>
     <small>{{.QueueTotal}}</small>
@@ -349,7 +362,7 @@
     {{if .State.Queue}}
     <ul class="queue-list" data-reorder-url="/g/{{.GuildID}}/queue/reorder">
       {{range $i, $t := .State.Queue}}
-      <li class="qi" data-id="{{$t.ID}}">
+      <li class="qi" id="q-{{$t.ID}}" data-id="{{$t.ID}}">
         <span class="g drag-handle" aria-hidden="true">{{template "icon-grip"}}</span>
         <span class="idx">{{inc $i}}</span>
         {{if $t.ArtworkURL}}<img class="th" src="{{$t.ArtworkURL}}" alt="">{{else}}<span class="th"></span>{{end}}
@@ -358,12 +371,7 @@
           <div class="a">{{$t.Artist}}</div>
         </div>
         <span class="d">{{length $t.Duration}}</span>
-        <button type="button" class="ib more" aria-label="More actions for {{$t.Title}}" aria-haspopup="menu" aria-expanded="false">{{template "icon-dots"}}</button>
-        <div class="menu" role="menu" hidden>
-          <form hx-post="/g/{{$.GuildID}}/queue/next"><input type="hidden" name="id" value="{{$t.ID}}"><button type="submit" role="menuitem"{{if not $i}} disabled{{end}}>Play next</button></form>
-          <form hx-post="/g/{{$.GuildID}}/queue/play"><input type="hidden" name="id" value="{{$t.ID}}"><button type="submit" role="menuitem">Play now</button></form>
-          <form hx-post="/g/{{$.GuildID}}/queue/remove"><input type="hidden" name="id" value="{{$t.ID}}"><button type="submit" role="menuitem" class="rm">Remove</button></form>
-        </div>
+        <button type="button" class="ib more" aria-label="More actions for {{$t.Title}}" aria-haspopup="menu" aria-controls="queue-menu" aria-expanded="false">{{template "icon-dots"}}</button>
       </li>
       {{end}}
     </ul>
@@ -379,7 +387,7 @@
 {{end}}
 
 {{define "panel-history"}}
-<section id="history-container" class="hist" aria-label="History" hx-swap-oob="true" data-day="{{.History.Day}}" data-order="{{.History.Order}}" data-source="{{if .History.Live}}sse{{else}}request{{end}}" data-view-url="/g/{{.GuildID}}/history/view">
+<section id="history-container" class="hist" aria-label="History" hx-swap-oob="morph" data-day="{{.History.Day}}" data-order="{{.History.Order}}" data-source="{{if .History.Live}}sse{{else}}request{{end}}" data-view-url="/g/{{.GuildID}}/history/view">
   <div class="hh">
     <h2>History<span>{{.History.Total}}</span></h2>
     <div class="tg" role="radiogroup" aria-label="Sort">
@@ -419,7 +427,7 @@
 <li class="dayhead{{if .Today}} today{{end}}" data-key="d{{.Key}}">{{.Label}}<span>{{.Count}} {{if eq .Count 1}}play{{else}}plays{{end}}</span></li>
 {{end}}
 {{$t := $item.Entry.Track}}
-<li class="row{{if and $.State.Current (eq $.State.Current.ID $t.ID)}} now{{end}}" data-key="s{{$item.Entry.Sequence}}">
+<li class="row{{if and $.State.Current (eq $.State.Current.ID $t.ID)}} now{{end}}" id="h-{{$item.Entry.Sequence}}" data-key="s{{$item.Entry.Sequence}}">
   <time class="t played-at" datetime="{{$item.ISO}}" title="{{$item.FullTime}}">{{$item.Time}}</time>
   {{if $t.ArtworkURL}}<img class="th" src="{{$t.ArtworkURL}}" alt="">{{else}}<span class="th"></span>{{end}}
   <div class="meta">

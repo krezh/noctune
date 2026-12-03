@@ -942,7 +942,7 @@ input[type=text]:focus, input[type=number]:focus, input[type=password]:focus, se
   gap: 10px;
   padding: 6px 14px 6px 8px;
   position: relative;
-  animation: queue-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: queue-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) backwards;
   transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
 .qi:hover, .qi.menu-open { background: var(--panel-2); }
@@ -951,17 +951,17 @@ input[type=text]:focus, input[type=number]:focus, input[type=password]:focus, se
 .qi .g svg { width: 14px; height: 14px; }
 .qi .idx { font: 12px var(--font-mono); color: var(--moon-dim); text-align: right; }
 .qi .th { width: 42px; height: 42px; }
-.qi .d { font: 12px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--moon-dim); grid-column: 5; grid-row: 1; }
+.qi .d { font: 12px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--moon-dim); grid-column: 5; grid-row: 1; pointer-events: none; }
 .qi .more { width: 30px; height: 30px; grid-column: 5; grid-row: 1; justify-self: end; opacity: 0; }
 .qi:hover .d, .qi:focus-within .d, .qi.menu-open .d { opacity: 0; }
 .qi:hover .more, .qi:focus-within .more, .qi.menu-open .more { opacity: 1; }
 .menu {
-  position: absolute;
-  right: 12px;
-  top: 46px;
+  position: fixed;
+  top: 0;
+  left: 0;
   background: var(--panel-2);
   border: 1px solid var(--border);
-  z-index: 6;
+  z-index: 30;
   min-width: 150px;
   box-shadow: 0 12px 24px rgba(0, 0, 0, 0.6);
 }

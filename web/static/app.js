@@ -13,6 +13,31 @@
     return htmx.ajax("POST", url, { values: values, swap: "none" });
   }
 
+  // --- Live updates are morphed into the page rather than replacing whole
+  // sections, so only what changed is touched. The server doesn't know
+  // about state this script puts on elements (scroll fades, toggle knob
+  // placement, rows that already animated in, the open row menu), so it's
+  // carried over onto the incoming element before each morph. A focused
+  // input (the volume slider mid-drag) keeps its value. ---
+  var CLIENT_CLASSES = ["no-anim", "ft", "fb", "cur", "same-view", "menu-open"];
+  var CLIENT_PROPS = ["--x", "--w", "--i"];
+  Idiomorph.defaults.ignoreActiveValue = true;
+  Idiomorph.defaults.callbacks.beforeNodeMorphed = function (oldNode, newNode) {
+    if (oldNode.nodeType !== Node.ELEMENT_NODE || newNode.nodeType !== Node.ELEMENT_NODE) return true;
+    CLIENT_CLASSES.forEach(function (c) {
+      if (oldNode.classList.contains(c)) newNode.classList.add(c);
+    });
+    CLIENT_PROPS.forEach(function (p) {
+      var v = oldNode.style.getPropertyValue(p);
+      if (v && !newNode.style.getPropertyValue(p)) newNode.style.setProperty(p, v);
+    });
+    if (oldNode.getAttribute("role") === "radio" && oldNode.hasAttribute("tabindex")) {
+      newNode.setAttribute("tabindex", oldNode.getAttribute("tabindex"));
+    }
+    if (oldNode.getAttribute("aria-expanded") === "true") newNode.setAttribute("aria-expanded", "true");
+    return true;
+  };
+
   // --- Segmented toggles: the knob is sized and placed from the checked
   // button itself, so labels of any width fit. ---
   function placeKnob(tg, animate) {
@@ -73,8 +98,7 @@
   }
   if (document.fonts) document.fonts.ready.then(function () { initToggles(document); });
 
-  // --- Scroll areas: soft fades on the edges that have more content, and
-  // their scroll position kept across live re-renders. ---
+  // --- Scroll areas: soft fades on the edges that have more content. ---
   function updateFade(el) {
     el.classList.toggle("ft", el.scrollTop > 2);
     el.classList.toggle("fb", el.scrollTop + el.clientHeight < el.scrollHeight - 2);
@@ -85,6 +109,7 @@
   document.addEventListener("scroll", function (e) {
     if (e.target.classList && e.target.classList.contains("fade")) updateFade(e.target);
     markPinnedDay();
+    placeQueueMenu();
   }, true);
 
   // --- History: the day strip lights the day whose heading is pinned at
@@ -102,26 +127,10 @@
       d.classList.toggle("cur", d.dataset.key === cur.dataset.key);
     });
   }
-  window.addEventListener("resize", updateFades);
-
-  var savedScroll = {};
-  document.addEventListener("htmx:oobBeforeSwap", function (e) {
-    var target = e.detail.target;
-    if (!target) return;
-    target.querySelectorAll("[data-scroll-key]").forEach(function (el) {
-      savedScroll[el.dataset.scrollKey] = { top: el.scrollTop, at: Date.now() };
-    });
+  window.addEventListener("resize", function () {
+    updateFades();
+    placeQueueMenu();
   });
-
-  function restoreScroll(root) {
-    root.querySelectorAll("[data-scroll-key]").forEach(function (el) {
-      var saved = savedScroll[el.dataset.scrollKey];
-      if (saved !== undefined) {
-        if (Date.now() - saved.at < 2000) el.scrollTop = saved.top;
-        delete savedScroll[el.dataset.scrollKey];
-      }
-    });
-  }
 
   // --- Progress bar: elapsed text, hover preview and seeking. ---
   function barState(bar) {
@@ -236,27 +245,100 @@
     }, 250);
   }, { passive: false });
 
-  // --- Popup menus (queue row actions, account). ---
+  // --- Popup menus. The account menu sits next to its button. The queue's
+  // row menu is a single fixed-position element outside the scrolling
+  // queue (so neither the list's clipping nor later rows can cover it),
+  // placed against whichever row's button opened it and kept pointed at
+  // that track across live updates. ---
+  var menuTrack = null;
+
+  function queueRow(id) {
+    return id ? document.querySelector('.queue-list li[data-id="' + CSS.escape(id) + '"]') : null;
+  }
+
+  function placeQueueMenu() {
+    var menu = document.getElementById("queue-menu");
+    var row = queueRow(menuTrack);
+    if (!menu || menu.hidden || !row) return;
+    var btn = row.querySelector(".more");
+    var r = btn.getBoundingClientRect();
+    var scroller = row.closest(".ql");
+    var view = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+    if (r.bottom <= view.top || r.top >= view.bottom) {
+      closeMenus(null);
+      return;
+    }
+    var gap = 4, edge = 8;
+    var h = menu.offsetHeight, w = menu.offsetWidth;
+    var top = r.bottom + gap;
+    if (top + h > window.innerHeight - edge) top = Math.max(edge, r.top - gap - h);
+    var left = Math.max(edge, Math.min(r.right - w, window.innerWidth - edge - w));
+    menu.style.top = top + "px";
+    menu.style.left = left + "px";
+  }
+
+  function syncQueueMenu() {
+    var menu = document.getElementById("queue-menu");
+    if (!menu || menu.hidden) return;
+    var row = queueRow(menuTrack);
+    if (!row) {
+      closeMenus(null);
+      return;
+    }
+    document.querySelectorAll(".qi.menu-open").forEach(function (other) {
+      if (other === row) return;
+      other.classList.remove("menu-open");
+      other.querySelector(".more").setAttribute("aria-expanded", "false");
+    });
+    row.classList.add("menu-open");
+    row.querySelector(".more").setAttribute("aria-expanded", "true");
+    menu.querySelectorAll('input[name="id"]').forEach(function (input) { input.value = menuTrack; });
+    menu.querySelector('[data-act="next"]').disabled = !row.previousElementSibling;
+    placeQueueMenu();
+  }
+
+  function openQueueMenu(btn) {
+    var menu = document.getElementById("queue-menu");
+    if (!menu) return;
+    menuTrack = btn.closest(".qi").dataset.id;
+    menu.hidden = false;
+    syncQueueMenu();
+    var first = menu.querySelector("button:not([disabled])");
+    if (first) first.focus();
+  }
+
   function closeMenus(except) {
-    document.querySelectorAll(".menu:not([hidden]), .me-menu:not([hidden])").forEach(function (m) {
+    var queueMenu = document.getElementById("queue-menu");
+    if (queueMenu && queueMenu !== except && !queueMenu.hidden) {
+      queueMenu.hidden = true;
+      menuTrack = null;
+      document.querySelectorAll(".qi.menu-open").forEach(function (row) {
+        row.classList.remove("menu-open");
+        row.querySelector(".more").setAttribute("aria-expanded", "false");
+      });
+    }
+    document.querySelectorAll(".me-menu:not([hidden])").forEach(function (m) {
       if (m === except) return;
       m.hidden = true;
-      var owner = m.previousElementSibling;
-      if (owner) owner.setAttribute("aria-expanded", "false");
-      var row = m.closest(".qi");
-      if (row) row.classList.remove("menu-open");
+      m.previousElementSibling.setAttribute("aria-expanded", "false");
     });
   }
+
   document.addEventListener("click", function (e) {
-    var toggle = e.target.closest(".qi .more, .me");
-    if (toggle) {
-      var menu = toggle.nextElementSibling;
+    var more = e.target.closest(".qi .more");
+    if (more) {
+      var reopen = menuTrack !== more.closest(".qi").dataset.id;
+      closeMenus(null);
+      if (reopen) openQueueMenu(more);
+      return;
+    }
+    var me = e.target.closest(".me");
+    if (me) {
+      var menu = me.nextElementSibling;
       var open = menu.hidden;
       closeMenus(menu);
       menu.hidden = !open;
-      toggle.setAttribute("aria-expanded", String(open));
-      var row = toggle.closest(".qi");
-      if (row) row.classList.toggle("menu-open", open);
+      me.setAttribute("aria-expanded", String(open));
       if (open) {
         var first = menu.querySelector("button:not([disabled])");
         if (first) first.focus();
@@ -266,7 +348,14 @@
     if (!e.target.closest(".menu, .me-menu")) closeMenus(null);
   });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") closeMenus(null);
+    if (e.key !== "Escape") return;
+    var owner = null;
+    if (e.target.closest && e.target.closest("#queue-menu")) {
+      var row = queueRow(menuTrack);
+      owner = row && row.querySelector(".more");
+    }
+    closeMenus(null);
+    if (owner) owner.focus();
   });
   document.addEventListener("submit", function (e) {
     if (e.target.closest(".menu")) setTimeout(function () { closeMenus(null); }, 0);
@@ -404,7 +493,7 @@
     var html = dragState.pending;
     dragState.pending = null;
     var section = document.getElementById("queue-section");
-    if (html && section) htmx.swap(section, html, { swapStyle: "outerHTML" });
+    if (html && section) htmx.swap(section, html, { swapStyle: "morph" }, { contextElement: section });
   }
 
   var drag = null;
@@ -585,9 +674,13 @@
     if (!root.querySelectorAll) return;
     var scope = root.parentNode || root;
     initToggles(scope);
-    scope.querySelectorAll(".bar").forEach(function (bar) { bar._loadedAt = Date.now(); });
-    restoreScroll(scope);
-    if (root.id === "queue-section" || root.querySelector(".queue-list, #queue-section")) markQueue(document.getElementById("queue-section") || root);
+    scope.querySelectorAll(".bar").forEach(function (bar) {
+      if (!bar._loadedAt) bar._loadedAt = Date.now();
+    });
+    if (root.id === "queue-section" || root.querySelector(".queue-list, #queue-section")) {
+      markQueue(document.getElementById("queue-section") || root);
+      syncQueueMenu();
+    }
     var hist = root.id === "history-container" ? root : root.querySelector("#history-container");
     if (hist) markHistory(hist);
     updateFades();
