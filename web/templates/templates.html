@@ -213,19 +213,19 @@
     {{end}}
   </div>
   <span class="sp"></span>
-  <form hx-post="/g/{{.GuildID}}/leave"><button type="submit" class="btn leave">Leave</button></form>
+  <form id="hdr-leave" hx-post="/g/{{.GuildID}}/leave"><button type="submit" class="btn leave">Leave</button></form>
   {{else}}
   <div class="vc"><span class="dot off" aria-hidden="true"></span><span>Not in a voice channel</span></div>
   <span class="sp"></span>
   {{if .ShowChannelPicker}}
-  <form class="join-pick" hx-post="/g/{{.GuildID}}/join">
+  <form id="hdr-join-pick" class="join-pick" hx-post="/g/{{.GuildID}}/join">
     <select name="channel_id" aria-label="Voice channel">
       {{range .Channels}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
     </select>
     <button type="submit" class="btn join">Join</button>
   </form>
   {{else}}
-  <form hx-post="/g/{{.GuildID}}/join"><button type="submit" class="btn join">Join my channel</button></form>
+  <form id="hdr-join" hx-post="/g/{{.GuildID}}/join"><button type="submit" class="btn join">Join my channel</button></form>
   {{end}}
   {{end}}
 </header>
@@ -282,11 +282,11 @@
   {{end}}
   {{if .State.Current}}
   {{if eq .State.Status "playing"}}
-  <form hx-post="/g/{{.GuildID}}/pause"><button type="submit" class="ib play" aria-label="Pause">{{template "icon-pause"}}</button></form>
+  <form id="mini-pause" hx-post="/g/{{.GuildID}}/pause"><button type="submit" class="ib play" aria-label="Pause">{{template "icon-pause"}}</button></form>
   {{else if eq .State.Status "paused"}}
-  <form hx-post="/g/{{.GuildID}}/resume"><button type="submit" class="ib play" aria-label="Play">{{template "icon-play"}}</button></form>
+  <form id="mini-resume" hx-post="/g/{{.GuildID}}/resume"><button type="submit" class="ib play" aria-label="Play">{{template "icon-play"}}</button></form>
   {{else}}
-  <span class="ib play loading" aria-label="Loading" aria-busy="true"><span class="spinner"></span></span>
+  <span id="mini-loading" class="ib play loading" aria-label="Loading" aria-busy="true"><span class="spinner"></span></span>
   {{end}}
   {{end}}
 </div>
@@ -295,15 +295,15 @@
 {{define "panel-controls"}}
 <div id="np-controls" class="np-controls" hx-swap-oob="morph">
   <div class="tx">
-    <form hx-post="/g/{{.GuildID}}/stop"><button type="submit" class="ib stop" aria-label="Stop"{{if not .State.Current}} disabled{{end}}>{{template "icon-stop"}}</button></form>
+    <form id="ctl-stop" hx-post="/g/{{.GuildID}}/stop"><button type="submit" class="ib stop" aria-label="Stop"{{if not .State.Current}} disabled{{end}}>{{template "icon-stop"}}</button></form>
     {{if eq .State.Status "loading"}}
-    <span class="ib play loading" aria-label="Loading" aria-busy="true"><span class="spinner"></span></span>
+    <span id="ctl-loading" class="ib play loading" aria-label="Loading" aria-busy="true"><span class="spinner"></span></span>
     {{else if eq .State.Status "playing"}}
-    <form hx-post="/g/{{.GuildID}}/pause"><button type="submit" class="ib play" aria-label="Pause">{{template "icon-pause"}}</button></form>
+    <form id="ctl-pause" hx-post="/g/{{.GuildID}}/pause"><button type="submit" class="ib play" aria-label="Pause">{{template "icon-pause"}}</button></form>
     {{else}}
-    <form hx-post="/g/{{.GuildID}}/resume"><button type="submit" class="ib play" aria-label="Play"{{if not .State.Current}} disabled{{end}}>{{template "icon-play"}}</button></form>
+    <form id="ctl-resume" hx-post="/g/{{.GuildID}}/resume"><button type="submit" class="ib play" aria-label="Play"{{if not .State.Current}} disabled{{end}}>{{template "icon-play"}}</button></form>
     {{end}}
-    <form hx-post="/g/{{.GuildID}}/skip"><button type="submit" class="ib" aria-label="Skip"{{if not .State.Current}} disabled{{end}}>{{template "icon-skip"}}</button></form>
+    <form id="ctl-skip" hx-post="/g/{{.GuildID}}/skip"><button type="submit" class="ib" aria-label="Skip"{{if not .State.Current}} disabled{{end}}>{{template "icon-skip"}}</button></form>
     <div class="loopw{{if ne .State.Loop "off"}} on{{end}}">
       {{template "icon-loop"}}
       <div class="tg{{if eq .State.Loop "off"}} off{{end}}" role="radiogroup" aria-label="Loop">
