@@ -7,6 +7,13 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.3.8](https://github.com/krezh/noctune/compare/0.3.7...0.3.8) (2026-12-03)
+
+
+### Bug Fixes
+
+* **web:** stop history's load-more row from turning into a track row ([6690d98](https://github.com/krezh/noctune/commit/6690d98ae35963d54822607a0a51fa2eb8e091b5))
+
 ## [0.3.7](https://github.com/krezh/noctune/compare/0.3.6...0.3.7) (2026-12-03)
 
 
