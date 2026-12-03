@@ -424,7 +424,7 @@
 {{define "history-items"}}
 {{range $item := .History.Items}}
 {{with $item.Head}}
-<li class="dayhead{{if .Today}} today{{end}}" data-key="d{{.Key}}">{{.Label}}<span>{{.Count}} {{if eq .Count 1}}play{{else}}plays{{end}}</span></li>
+<li class="dayhead{{if .Today}} today{{end}}" id="hd-{{.Key}}" data-key="d{{.Key}}">{{.Label}}<span>{{.Count}} {{if eq .Count 1}}play{{else}}plays{{end}}</span></li>
 {{end}}
 {{$t := $item.Entry.Track}}
 <li class="row{{if and $.State.Current (eq $.State.Current.ID $t.ID)}} now{{end}}" id="h-{{$item.Entry.Sequence}}" data-key="s{{$item.Entry.Sequence}}">
@@ -446,7 +446,7 @@
 </li>
 {{end}}
 {{if .History.NextCursor}}
-<li class="history-more" hx-get="/g/{{.GuildID}}/history?cursor={{.History.NextCursor}}&day={{.History.Day}}&order={{.History.Order}}&last={{.History.LastDay}}"
+<li class="history-more" id="hm-{{.History.NextCursor}}" hx-get="/g/{{.GuildID}}/history?cursor={{.History.NextCursor}}&day={{.History.Day}}&order={{.History.Order}}&last={{.History.LastDay}}"
     hx-trigger="intersect once" hx-swap="outerHTML"><span class="spinner" aria-hidden="true"></span>Loading more…</li>
 {{end}}
 {{end}}
