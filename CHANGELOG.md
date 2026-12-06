@@ -7,6 +7,13 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.3.9](https://github.com/krezh/noctune/compare/0.3.8...0.3.9) (2026-12-06)
+
+
+### Features
+
+* **deps:** update dependency yt-dlp (2026.11.23 ➔ 2026.12.6) ([#43](https://github.com/krezh/noctune/issues/43)) ([c05e2f2](https://github.com/krezh/noctune/commit/c05e2f2869969355a9a15bc6140eba32e1916c86))
+
 ## [0.3.8](https://github.com/krezh/noctune/compare/0.3.7...0.3.8) (2026-12-03)
 
 
