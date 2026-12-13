@@ -7,6 +7,22 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.4.0](https://github.com/krezh/noctune/compare/0.3.9...0.4.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deps:** Update module github.com/thomas-vilte/dave-go (v0.5.1 ➔ v0.6.0) ([#48](https://github.com/krezh/noctune/issues/48))
+
+### Features
+
+* **deps:** Update module github.com/thomas-vilte/dave-go (v0.5.1 ➔ v0.6.0) ([#48](https://github.com/krezh/noctune/issues/48)) ([dec2708](https://github.com/krezh/noctune/commit/dec27089548236c772bfeb395da267fd48561f14))
+
+
+### Bug Fixes
+
+* **deps:** update dependency yt-dlp (2026.12.6 ➔ 2026.12.12) ([#50](https://github.com/krezh/noctune/issues/50)) ([6a5125a](https://github.com/krezh/noctune/commit/6a5125a7ebfa66f57d22fcc8be577f2f78a52b1b))
+
 ## [0.3.9](https://github.com/krezh/noctune/compare/0.3.8...0.3.9) (2026-12-06)
 
 
