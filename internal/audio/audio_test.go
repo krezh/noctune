@@ -4,10 +4,12 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestStopIsConcurrentSafe(t *testing.T) {
@@ -187,5 +189,75 @@ func TestCloseAfterStopKeepsStopResult(t *testing.T) {
 	close(h.cleanupDone)
 	if err := <-h.Done(); err != nil {
 		t.Fatalf("Done() error = %v, want nil", err)
+	}
+}
+
+// TestPlayRealFFmpeg catches ffmpeg releases that reject or change the options
+// Play uses. It skips without a suitable ffmpeg unless REQUIRE_FFMPEG is set.
+func TestPlayRealFFmpeg(t *testing.T) {
+	unavailable := t.Skipf
+	if os.Getenv("REQUIRE_FFMPEG") != "" {
+		unavailable = t.Fatalf
+	}
+	filters, err := exec.Command("ffmpeg", "-hide_banner", "-filters").Output()
+	if err != nil {
+		unavailable("run ffmpeg: %v", err)
+	}
+	if !strings.Contains(string(filters), " azmq ") {
+		unavailable("ffmpeg was built without the azmq filter")
+	}
+
+	const clipLength = 4 * time.Second
+	clip := filepath.Join(t.TempDir(), "clip.webm")
+	out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=4", "-c:a", "libopus", clip).CombinedOutput()
+	if err != nil {
+		t.Fatalf("generate clip: %v: %s", err, out)
+	}
+
+	for _, tc := range []struct {
+		name string
+		opts Options
+	}{
+		{name: "plain", opts: Options{Volume: 50}},
+		{name: "normalized", opts: Options{Volume: 50, Normalize: true, LoudnessTarget: -14}},
+		{name: "start offset", opts: Options{Volume: 50, StartAt: time.Second}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream, err := os.Open(clip)
+			if err != nil {
+				t.Fatalf("open clip: %v", err)
+			}
+			h, err := Play(stream, tc.opts)
+			if err != nil {
+				t.Fatalf("Play() error = %v", err)
+			}
+			t.Cleanup(h.Stop)
+
+			frames := 0
+			for {
+				_, err := h.ProvideOpusFrame()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatalf("ProvideOpusFrame() error = %v", err)
+				}
+				frames++
+				if frames == 1 {
+					if err := h.SetVolume(20); err != nil {
+						t.Fatalf("SetVolume() error = %v", err)
+					}
+				}
+			}
+			if err := <-h.Done(); err != nil {
+				t.Fatalf("Done() error = %v, want nil", err)
+			}
+
+			got := time.Duration(frames) * frameDuration
+			want := clipLength - tc.opts.StartAt
+			if diff := (got - want).Abs(); diff > 100*time.Millisecond {
+				t.Fatalf("played %v of audio, want about %v", got, want)
+			}
+		})
 	}
 }

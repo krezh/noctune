@@ -39,3 +39,32 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: latest
+
+  image-playback:
+    name: Playback in runtime image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build image
+        run: docker build --pull -t noctune:test .
+
+      - name: Build test binary
+        run: CGO_ENABLED=0 go test -c -o audio.test ./internal/audio
+
+      - name: Run playback test in image
+        run: |
+          docker run --rm \
+            -e REQUIRE_FFMPEG=1 \
+            -v "$PWD/audio.test:/audio.test:ro" \
+            --entrypoint /audio.test \
+            noctune:test -test.v -test.run '^TestPlayRealFFmpeg$'
