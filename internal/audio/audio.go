@@ -181,7 +181,6 @@ func Play(stream io.ReadCloser, opts Options) (*Handle, error) {
 		"-re",
 		"-readrate_initial_burst", strconv.Itoa(burst),
 		"-readrate_catchup", "3",
-		"-thread_queue_size", "4096",
 	}
 	if opts.StartAt > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(opts.StartAt.Seconds(), 'f', 3, 64))
