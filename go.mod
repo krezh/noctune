@@ -4,7 +4,7 @@ go 1.26.5
 
 require (
 	github.com/caarlos0/env/v11 v11.4.2
-	github.com/disgoorg/disgo v0.20.1-0.20261203021307-dd821aa1b4c8
+	github.com/disgoorg/disgo v0.20.1-0.20261215225449-1eab7cf492f8
 	github.com/disgoorg/snowflake/v2 v2.0.3
 	github.com/thomas-vilte/dave-go v0.6.0
 	github.com/zmb3/spotify/v2 v2.4.3
