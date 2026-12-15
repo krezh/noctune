@@ -7,6 +7,13 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.4.2](https://github.com/krezh/noctune/compare/0.4.1...0.4.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **voice:** stop dropping large audio packets, which made playback stutter ([959a7c6](https://github.com/krezh/noctune/commit/959a7c6176c0fe9240f800d47772a0a48c33bd64))
+
 ## [0.4.1](https://github.com/krezh/noctune/compare/0.4.0...0.4.1) (2026-12-15)
 
 
