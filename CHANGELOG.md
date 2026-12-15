@@ -7,6 +7,18 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.4.1](https://github.com/krezh/noctune/compare/0.4.0...0.4.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **audio:** drop the ffmpeg option that stopped every track from playing ([5e11bb7](https://github.com/krezh/noctune/commit/5e11bb7f67441d3234be65785c049163d8d82cce))
+
+
+### Tests
+
+* **audio:** play a clip through the runtime image's ffmpeg in CI ([d23e673](https://github.com/krezh/noctune/commit/d23e673556402b15314dad87724db56e85ecbae4))
+
 ## [0.4.0](https://github.com/krezh/noctune/compare/0.3.9...0.4.0) (2026-12-13)
 
 
