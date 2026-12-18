@@ -4,7 +4,7 @@ go 1.26.5
 
 require (
 	github.com/caarlos0/env/v11 v11.4.2
-	github.com/disgoorg/disgo v0.20.1-0.20261217181337-082eb7c289d3
+	github.com/disgoorg/disgo v0.20.1-0.20261218023534-554c89d1ec0e
 	github.com/disgoorg/snowflake/v2 v2.0.3
 	github.com/thomas-vilte/dave-go v0.6.0
 	github.com/zmb3/spotify/v2 v2.4.3
@@ -19,7 +19,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
-	github.com/klauspost/compress v1.19.0 // indirect
+	github.com/klauspost/compress v1.19.2 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
