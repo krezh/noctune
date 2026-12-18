@@ -7,6 +7,15 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.4.3](https://github.com/krezh/noctune/compare/0.4.2...0.4.3) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** update github.com/disgoorg/disgo digest (082eb7c ➔ 554c89d) ([#57](https://github.com/krezh/noctune/issues/57)) ([b96fe6d](https://github.com/krezh/noctune/commit/b96fe6da2fb17bcc6f7555119d98072535a3c3aa))
+* **deps:** update github.com/disgoorg/disgo digest (1eab7cf ➔ 082eb7c) ([#56](https://github.com/krezh/noctune/issues/56)) ([fb1caf8](https://github.com/krezh/noctune/commit/fb1caf8d4d86937e5eb2067d7bdf3ab9b493ac8a))
+* **deps:** update github.com/disgoorg/disgo digest (dd821aa ➔ 1eab7cf) ([#54](https://github.com/krezh/noctune/issues/54)) ([8890203](https://github.com/krezh/noctune/commit/8890203ddbc7bd1ec61dd1b8feb502feb9e3ff10))
+
 ## [0.4.2](https://github.com/krezh/noctune/compare/0.4.1...0.4.2) (2026-12-15)
 
 
