@@ -6,7 +6,7 @@ require (
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/disgoorg/disgo v0.21.0
 	github.com/disgoorg/snowflake/v2 v2.0.3
-	github.com/thomas-vilte/dave-go v0.6.0
+	github.com/thomas-vilte/dave-go v0.6.1
 	github.com/zmb3/spotify/v2 v2.4.3
 	golang.org/x/oauth2 v0.38.0
 	modernc.org/sqlite v1.64.0

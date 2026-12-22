@@ -145,8 +145,8 @@ github.com/stretchr/testify v1.4.0/go.mod h1:j7eGeouHqKxXV5pUuKE4zz7dFj8WfuZ+81P
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/thomas-vilte/dave-go v0.6.0 h1:W351dUc2hzP1mIGhCR1ammB4RDCoZXz83QL5PuXncdU=
-github.com/thomas-vilte/dave-go v0.6.0/go.mod h1:a+Nbs1E9+fo0W/agXrfSwjPBdW/sKLOjl99tJgFWntk=
+github.com/thomas-vilte/dave-go v0.6.1 h1:LMxtZ93VI7u+XEvc248BB+4Q0ZuZ+krAqcGm3U9jkws=
+github.com/thomas-vilte/dave-go v0.6.1/go.mod h1:a+Nbs1E9+fo0W/agXrfSwjPBdW/sKLOjl99tJgFWntk=
 github.com/thomas-vilte/mls-go v1.8.0 h1:Pa0c3X7+88YnuiI9wYo12PR51ZtftQX9e2rF7uKFSTI=
 github.com/thomas-vilte/mls-go v1.8.0/go.mod h1:pXQnFpK3iBhA0GpmxNlVn8rYzvhlAIQqDwn7mEXVFig=
 github.com/yuin/goldmark v1.1.25/go.mod h1:3hX8gzYuyVAZsxl0MRgGTJEmQBFcNTphYh9decYSb74=
