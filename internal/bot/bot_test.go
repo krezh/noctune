@@ -2,6 +2,8 @@ package bot
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -62,5 +64,21 @@ func TestPresenceFallsBackToAnotherActiveGuild(t *testing.T) {
 	got, _ = b.desiredPresence()
 	if got != second {
 		t.Fatal("an unrelated idle guild cleared the active presence")
+	}
+}
+
+func TestPlaylistLabel(t *testing.T) {
+	for _, tc := range []struct {
+		count int
+		err   error
+		want  string
+	}{
+		{12, nil, "Added 12 tracks to queue"},
+		{12, errors.New("queue is full"), "Added 12 tracks to queue (some tracks skipped)"},
+		{1, fmt.Errorf("search: %w", context.Canceled), "Added 1 track to queue (stopped early)"},
+	} {
+		if got := playlistLabel(tc.count, "queue", tc.err); got != tc.want {
+			t.Errorf("playlistLabel(%d, %v) = %q, want %q", tc.count, tc.err, got, tc.want)
+		}
 	}
 }

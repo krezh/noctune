@@ -22,8 +22,18 @@ type savedGuild struct {
 	Loop           LoopMode      `json:"loop"`
 	Current        *Track        `json:"current,omitempty"`
 	Position       time.Duration `json:"positionNs,omitempty"`
-	Queue          []*Track      `json:"queue,omitempty"`
+	Paused         bool          `json:"paused,omitempty"`
+	Queue          []savedTrack  `json:"queue,omitempty"`
 	Loads          []LoadSpec    `json:"loads,omitempty"`
+}
+
+// savedTrack is a queued track and where to resume it, which matters for one
+// that was interrupted and hasn't started again yet.
+type savedTrack struct {
+	*Track
+	StartAt     time.Duration `json:"startAtNs,omitempty"`
+	StartPaused bool          `json:"startPaused,omitempty"`
+	Resumed     bool          `json:"resumed,omitempty"`
 }
 
 func (s *historyStore) saveGuild(guildID string, state savedGuild) error {
@@ -60,7 +70,7 @@ func (s *historyStore) loadGuilds() (map[string]savedGuild, error) {
 		}
 		out[guildID] = state
 		for _, t := range state.Queue {
-			advanceTrackIDCounter(trackIDNumber(t))
+			advanceTrackIDCounter(trackIDNumber(t.Track))
 		}
 		advanceTrackIDCounter(trackIDNumber(state.Current))
 	}
@@ -88,9 +98,17 @@ func (gp *GuildPlayer) restore(s savedGuild) {
 	if s.Loop != "" {
 		gp.loop = s.Loop
 	}
-	gp.queue = s.Queue
+	gp.queue = nil
+	for _, t := range s.Queue {
+		if t.Track == nil {
+			continue
+		}
+		t.startAt, t.startPaused, t.resumed = t.StartAt, t.StartPaused, t.Resumed
+		gp.queue = append(gp.queue, t.Track)
+	}
 	if c := s.Current; c != nil && (c.Duration <= 0 || s.Position < c.Duration-resumeTailSkip) {
 		c.startAt = s.Position
+		c.startPaused = s.Paused
 		gp.queue = append([]*Track{c}, gp.queue...)
 	}
 	gp.restoreChannelID = s.VoiceChannelID
@@ -116,8 +134,16 @@ func (gp *GuildPlayer) savedLocked() savedGuild {
 		Volume:         gp.volume,
 		Loop:           gp.loop,
 		Current:        gp.current,
-		Queue:          append([]*Track(nil), gp.queue...),
+		Position:       gp.pendingPos,
+		Paused:         gp.status == StatusPaused || (gp.status == StatusLoading && gp.pendingPaused),
 		Loads:          append([]LoadSpec(nil), gp.restoredLoads...),
+	}
+	for _, t := range gp.queue {
+		if t == gp.current {
+			// Seek has queued the current track again to restart it.
+			s.Current = nil
+		}
+		s.Queue = append(s.Queue, savedTrack{Track: t, StartAt: t.startAt, StartPaused: t.startPaused, Resumed: t.resumed})
 	}
 	if s.VoiceChannelID == "" {
 		s.VoiceChannelID = gp.restoreChannelID

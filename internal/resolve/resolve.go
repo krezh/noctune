@@ -143,8 +143,9 @@ type LoadResult struct {
 }
 
 // Run resolves a registered load into the player's queue, continuing after
-// any entries a previous run already queued, then finishes it.
-func (r *Resolver) Run(l *player.Load) LoadResult {
+// any entries a previous run already queued, then finishes it. onFirst, if
+// not nil, is called once the first track is queued.
+func (r *Resolver) Run(l *player.Load, onFirst func(*player.Track)) LoadResult {
 	spec := l.Spec()
 	var res LoadResult
 	res.Err = r.ResolveEach(l.Context(), spec.Query, spec.RequestedBy, spec.RequestedByAvatarURL, spec.Progress, func(t *player.Track, index int) error {
@@ -156,6 +157,9 @@ func (r *Resolver) Run(l *player.Load) LoadResult {
 			return err
 		}
 		res.Count++
+		if res.Count == 1 && onFirst != nil {
+			onFirst(t)
+		}
 		return nil
 	})
 	l.Finish(res.Err)

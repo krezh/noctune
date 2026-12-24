@@ -670,7 +670,7 @@ func TestRestoreDropsNearlyFinishedTrack(t *testing.T) {
 	gp.restore(savedGuild{
 		Current:  &Track{Title: "cur", Duration: time.Minute},
 		Position: 59 * time.Second,
-		Queue:    []*Track{{Title: "q1"}},
+		Queue:    []savedTrack{{Track: &Track{Title: "q1"}}},
 	})
 	if got := queueTitles(gp.queue); !slices.Equal(got, []string{"q1"}) {
 		t.Fatalf("queue = %v, want [q1]", got)

@@ -67,6 +67,9 @@ func ParseURL(input string) (kind, id string, ok bool) {
 		return "", "", false
 	}
 	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if strings.HasPrefix(segs[0], "intl-") { // locale prefix, e.g. /intl-de/track/…
+		segs = segs[1:]
+	}
 	if len(segs) != 2 || !isKnownKind(segs[0]) {
 		return "", "", false
 	}

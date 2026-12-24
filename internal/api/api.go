@@ -435,8 +435,16 @@ func (srv *Server) runSearchWorker(guildID string, ch <-chan searchJob) {
 		if !ok {
 			continue
 		}
-		if err := srv.resolver.Run(l).Err; err != nil && !errors.Is(err, context.Canceled) {
-			log.Printf("noctune: web resolve %q: %v", job.query, err)
+		run := func() {
+			if err := srv.resolver.Run(l, nil).Err; err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("noctune: web resolve %q: %v", job.query, err)
+			}
+		}
+		if resolve.IsMultiTrack(job.query) {
+			// A long playlist must not hold up the searches after it.
+			srv.searchWG.Go(run)
+		} else {
+			run()
 		}
 	}
 }
@@ -1360,13 +1368,19 @@ func headerKey(pd PanelData) string {
 }
 
 // onVoiceStateUpdate refreshes the web GUI when someone joins or leaves the
-// voice channel the bot is in.
+// voice channel the bot is in, and tells the player when someone moves or
+// disconnects the bot itself.
 func (srv *Server) onVoiceStateUpdate(e *events.GuildVoiceStateUpdate) {
-	if e.VoiceState.UserID == srv.client.ID() {
-		return
-	}
 	gp, ok := srv.players.Lookup(e.VoiceState.GuildID.String())
 	if !ok {
+		return
+	}
+	if e.VoiceState.UserID == srv.client.ID() {
+		if e.VoiceState.ChannelID == nil {
+			gp.VoiceDisconnected()
+		} else {
+			gp.VoiceMoved(e.VoiceState.ChannelID.String())
+		}
 		return
 	}
 	channelID := gp.Snapshot().VoiceChannelID

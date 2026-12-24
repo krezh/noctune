@@ -181,6 +181,7 @@ func IsPlaylistURL(input string) bool {
 // all entries have been delivered (or an error aborted the run). The first
 // skip entries are left out; fn gets each entry's 0-based playlist index.
 func (c *Client) ResolvePlaylistEach(ctx context.Context, playlistURL string, skip int, fn func(*Result, int) error) error {
+	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	release, err := c.acquireProcess(ctx)
@@ -230,6 +231,9 @@ func (c *Client) ResolvePlaylistEach(ctx context.Context, playlistURL string, sk
 	}
 
 	if err := cmd.Wait(); err != nil {
+		if caller.Err() != nil {
+			return fmt.Errorf("yt-dlp playlist %q: %w", playlistURL, caller.Err())
+		}
 		if stderr.Len() > 0 {
 			return fmt.Errorf("yt-dlp playlist %q: %w: %s", playlistURL, err, stderr.String())
 		}
@@ -263,6 +267,7 @@ func (c *Client) Search(ctx context.Context, query string) (*Result, error) {
 // individually — unlike Search (used only at actual queue time), that's
 // fast enough to run once per debounced keystroke pause.
 func (c *Client) SearchList(ctx context.Context, query string, n int) ([]*Result, error) {
+	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	release, err := c.acquireProcess(ctx)
@@ -282,6 +287,9 @@ func (c *Client) SearchList(ctx context.Context, query string, n int) ([]*Result
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if caller.Err() != nil {
+			return nil, fmt.Errorf("yt-dlp search %q: %w", query, caller.Err())
+		}
 		return nil, fmt.Errorf("yt-dlp search %q: %w: %s", query, err, stderr.String())
 	}
 
@@ -425,6 +433,9 @@ func (c *Client) enforceCacheLimitLocked() error {
 }
 
 func (c *Client) run(ctx context.Context, target string) (*Result, error) {
+	// A killed yt-dlp only reports "signal: killed", so a cancellation by
+	// the caller is returned as such for errors.Is to recognize.
+	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	release, err := c.acquireProcess(ctx)
@@ -444,6 +455,9 @@ func (c *Client) run(ctx context.Context, target string) (*Result, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if caller.Err() != nil {
+			return nil, fmt.Errorf("yt-dlp lookup %q: %w", target, caller.Err())
+		}
 		return nil, fmt.Errorf("yt-dlp lookup %q: %w: %s", target, err, stderr.String())
 	}
 

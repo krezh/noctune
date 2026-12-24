@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -81,8 +82,11 @@ type historyRequest struct {
 // noctune_tz cookie, falling back to the server's.
 func historyLocation(r *http.Request) *time.Location {
 	if c, err := r.Cookie(tzCookie); err == nil && c.Value != "" {
-		if loc, err := time.LoadLocation(c.Value); err == nil {
-			return loc
+		// app.js percent-encodes the value, which net/http leaves as is.
+		if name, err := url.QueryUnescape(c.Value); err == nil {
+			if loc, err := time.LoadLocation(name); err == nil {
+				return loc
+			}
 		}
 	}
 	return time.Local

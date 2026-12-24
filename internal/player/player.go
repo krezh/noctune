@@ -139,6 +139,7 @@ type GuildPlayer struct {
 	GuildID string
 
 	createVoiceConn func(snowflake.ID) voiceConnection
+	inVoice         func() bool // whether Discord has the bot in a voice channel
 	resolver        StreamResolver
 	cfg             *config.Config
 
@@ -149,6 +150,7 @@ type GuildPlayer struct {
 	queue            []*Track
 	current          *Track
 	pendingPos       time.Duration
+	pendingPaused    bool // the loading track will start paused
 	historyStore     *historyStore
 	historyVersion   uint64
 	status           Status
@@ -237,6 +239,14 @@ func (m *Manager) Get(guildID string) (*GuildPlayer, error) {
 		GuildID: guildID,
 		createVoiceConn: func(guildID snowflake.ID) voiceConnection {
 			return m.client.VoiceManager.CreateConn(guildID)
+		},
+		inVoice: func() bool {
+			id, err := snowflake.Parse(guildID)
+			if err != nil {
+				return false
+			}
+			_, ok := m.client.Caches.VoiceState(id, m.client.ID())
+			return ok
 		},
 		resolver:         m.resolver,
 		cfg:              m.cfg,
@@ -360,19 +370,66 @@ func (gp *GuildPlayer) join(ctx context.Context, channelID string, rejoin bool) 
 	return nil
 }
 
+const leaveTimeout = 10 * time.Second
+
 func (gp *GuildPlayer) Leave() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), leaveTimeout)
 	defer cancel()
 	return gp.leave(ctx)
 }
 
 func (gp *GuildPlayer) leave(ctx context.Context) error {
+	return gp.leaveIf(ctx, func() bool { return true })
+}
+
+// VoiceMoved records that someone moved the bot to another voice channel.
+func (gp *GuildPlayer) VoiceMoved(channelID string) {
+	gp.mu.Lock()
+	moved := gp.voiceConn != nil && gp.voiceChannelID != channelID
+	if moved {
+		gp.voiceChannelID = channelID
+	}
+	gp.mu.Unlock()
+	if moved {
+		gp.notify()
+	}
+}
+
+// VoiceDisconnected handles Discord reporting that the bot is no longer in
+// a voice channel. It does nothing if the player left by itself. Leaving
+// happens in the background because the caller is the event loop, which a
+// Join in progress may be waiting on.
+func (gp *GuildPlayer) VoiceDisconnected() {
+	gp.mu.Lock()
+	conn := gp.voiceConn
+	gp.mu.Unlock()
+	if conn != nil {
+		go gp.leaveConn(conn)
+	}
+}
+
+// leaveConn leaves unless conn has been replaced or dropped already.
+func (gp *GuildPlayer) leaveConn(conn voiceConnection) {
+	ctx, cancel := context.WithTimeout(context.Background(), leaveTimeout)
+	defer cancel()
+	if err := gp.leaveIf(ctx, func() bool { return gp.voiceConn == conn }); err != nil {
+		log.Printf("noctune: guild %s: leave after being disconnected: %v", gp.GuildID, err)
+	}
+}
+
+// leaveIf leaves if cond, called with gp.mu held, still agrees by the time
+// any other voice transition has finished.
+func (gp *GuildPlayer) leaveIf(ctx context.Context, cond func() bool) error {
 	if err := gp.lockVoiceTransition(ctx); err != nil {
 		return err
 	}
 	defer gp.voiceMu.Unlock()
 
 	gp.mu.Lock()
+	if !cond() {
+		gp.mu.Unlock()
+		return nil
+	}
 	handle := gp.handle
 	gp.handle = nil
 	trackCancel := gp.trackCancel
@@ -705,7 +762,7 @@ func (gp *GuildPlayer) Stop() error {
 }
 
 // ResolutionGeneration identifies searches submitted since the most recent
-// Stop or Leave. Workers discard a job when its generation is no longer current.
+// Stop, Clear or Leave. Workers discard a job when its generation is no longer current.
 func (gp *GuildPlayer) ResolutionGeneration() uint64 {
 	gp.mu.Lock()
 	defer gp.mu.Unlock()
@@ -801,10 +858,17 @@ func (gp *GuildPlayer) Shuffle() {
 	gp.notify()
 }
 
+// Clear empties the queue and cancels the searches and playlists still
+// loading into it. The current track keeps playing.
 func (gp *GuildPlayer) Clear() {
 	gp.mu.Lock()
 	gp.queue = nil
+	resolutionCancels := gp.invalidateResolutionsLocked()
+	gp.clearLoadsLocked()
 	gp.mu.Unlock()
+	for _, cancel := range resolutionCancels {
+		cancel()
+	}
 	gp.notify()
 }
 
@@ -844,6 +908,10 @@ func (gp *GuildPlayer) Reorder(ids []string) error {
 func (gp *GuildPlayer) Snapshot() State {
 	gp.mu.Lock()
 	defer gp.mu.Unlock()
+	return gp.snapshotLocked()
+}
+
+func (gp *GuildPlayer) snapshotLocked() State {
 	q := make([]*Track, len(gp.queue))
 	copy(q, gp.queue)
 
@@ -899,10 +967,12 @@ func (gp *GuildPlayer) notify() {
 	}
 }
 
+// broadcast takes and sends the snapshot under one lock, so that concurrent
+// calls can't replace a newer state with an older one.
 func (gp *GuildPlayer) broadcast() {
-	snap := gp.Snapshot()
 	gp.mu.Lock()
 	defer gp.mu.Unlock()
+	snap := gp.snapshotLocked()
 	for ch := range gp.subs {
 		select {
 		case ch <- snap:
@@ -922,11 +992,29 @@ func (gp *GuildPlayer) armIdleTimer() {
 	}
 	gp.mu.Lock()
 	defer gp.mu.Unlock()
+	if gp.closed {
+		return
+	}
 	if gp.idleTimer != nil {
 		gp.idleTimer.Stop()
 	}
-	gp.idleTimer = time.AfterFunc(time.Duration(gp.cfg.IdleDisconnectSeconds)*time.Second, func() {
-		_ = gp.Leave()
+	gp.idleTimer = time.AfterFunc(time.Duration(gp.cfg.IdleDisconnectSeconds)*time.Second, gp.idleTimeout)
+}
+
+// idleTimeout leaves the voice channel unless something is playing or on
+// its way. While a search is still running it waits another period.
+func (gp *GuildPlayer) idleTimeout() {
+	gp.mu.Lock()
+	loading := len(gp.loads) > 0
+	gp.mu.Unlock()
+	if loading {
+		gp.armIdleTimer()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), leaveTimeout)
+	defer cancel()
+	_ = gp.leaveIf(ctx, func() bool {
+		return gp.current == nil && len(gp.queue) == 0 && len(gp.loads) == 0
 	})
 }
 
@@ -972,6 +1060,7 @@ func (gp *GuildPlayer) playbackLoop() {
 		track.resumed = false
 		gp.current = track
 		gp.pendingPos = startAt
+		gp.pendingPaused = startPaused
 		gp.status = StatusLoading
 		trackCtx, trackCancel := context.WithCancel(context.Background())
 		gp.trackCancel = trackCancel
@@ -1055,8 +1144,14 @@ const (
 // reconnecting). Treating that as the track finishing would burn through
 // the whole queue in silence, so instead the track goes back to the front
 // of the queue where it stopped, the dead connection is discarded, and the
-// player rejoins the same channel.
+// player rejoins the same channel. Someone disconnecting the bot looks the
+// same from here, except that Discord has already reported it gone; the bot
+// stays out then.
 func (gp *GuildPlayer) handleVoiceLost(handle playbackHandle, track *Track, playbackGen uint64, conn voiceConnection) {
+	if gp.inVoice != nil && !gp.inVoice() {
+		gp.leaveConn(conn)
+		return
+	}
 	gp.voiceMu.Lock()
 	gp.mu.Lock()
 	if gp.playbackGen != playbackGen || gp.handle != handle {

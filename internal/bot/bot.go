@@ -94,6 +94,7 @@ func New(cfg *config.Config, client *bot.Client, players *player.Manager, resolv
 	client.EventManager.AddEventListeners(&events.ListenerAdapter{
 		OnReady:                         b.onReady,
 		OnGuildReady:                    b.onGuildReady,
+		OnGuildJoin:                     b.onGuildJoin,
 		OnApplicationCommandInteraction: b.onInteraction,
 	})
 	b.watchWG.Add(2)
@@ -157,11 +158,17 @@ func (b *Bot) onReady(event *events.Ready) {
 	}
 }
 
-// onGuildReady picks up a guild's playback from before the last restart:
-// it rejoins the saved voice channel if anyone is still listening there,
-// and continues any searches or playlists that were still loading.
+func (b *Bot) onGuildJoin(event *events.GuildJoin) {
+	go b.watchGuild(event.GuildID.String())
+}
+
+// onGuildReady starts mirroring a guild's playback to Discord and picks up
+// what was playing before the last restart: it rejoins the saved voice
+// channel if anyone is still listening there, and continues any searches or
+// playlists that were still loading.
 func (b *Bot) onGuildReady(event *events.GuildReady) {
 	guildID := event.GuildID.String()
+	go b.watchGuild(guildID)
 	gp, err := b.players.Get(guildID)
 	if err != nil {
 		return
@@ -181,11 +188,10 @@ func (b *Bot) onGuildReady(event *events.GuildReady) {
 				log.Printf("noctune: rejoin voice channel in guild %s: %v", guildID, err)
 			} else {
 				log.Printf("noctune: resumed playback in guild %s", guildID)
-				go b.watchGuild(guildID)
 			}
 		}
 		for _, l := range loads {
-			if err := b.resolver.Run(l).Err; err != nil && !errors.Is(err, context.Canceled) {
+			if err := b.resolver.Run(l, nil).Err; err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("noctune: resume loading %q: %v", l.Spec().Query, err)
 			}
 		}
@@ -269,6 +275,7 @@ func (b *Bot) controlPlayer(event *events.ApplicationCommandInteractionCreate, g
 func (b *Bot) handlePlay(event *events.ApplicationCommandInteractionCreate, guildID string, data discord.SlashCommandInteractionData) {
 	query := data.String("query")
 	playNext := data.Bool("next")
+	started := time.Now()
 
 	if err := event.DeferCreateMessage(false); err != nil {
 		log.Printf("noctune: defer /play response: %v", err)
@@ -302,7 +309,6 @@ func (b *Bot) handlePlay(event *events.ApplicationCommandInteractionCreate, guil
 			b.followup(event, fmt.Sprintf("Couldn't join your voice channel: %v", err))
 			return
 		}
-		go b.watchGuild(guildID)
 
 		// AvatarURL, not EffectiveAvatarURL: a user with no custom avatar set
 		// falls back to a differently-shaped Discord "default avatar" CDN
@@ -324,56 +330,96 @@ func (b *Bot) handlePlay(event *events.ApplicationCommandInteractionCreate, guil
 			b.followup(event, "Playback was stopped before the search started.")
 			return
 		}
-		res := b.resolver.Run(l)
-		first, trackCount, enqueueErr, resolveErr := res.First, res.Count, res.EnqueueErr, res.Err
-		if errors.Is(resolveErr, context.Canceled) {
-			b.followup(event, "Search canceled.")
-			return
+		dest := "queue"
+		if playNext {
+			dest = "play next"
 		}
-		if trackCount == 0 {
-			if enqueueErr != nil {
-				b.followup(event, enqueueErr.Error())
-			} else {
+		decorate := func(embed discord.Embed) discord.Embed {
+			if avatarURL != "" {
+				embed = embed.WithAuthorIcon(avatarURL)
+			}
+			if link := b.webGUILink(guildID); link != "" {
+				embed = embed.AddField("Web", "[Open noctune]("+link+")", true)
+			}
+			return embed
+		}
+
+		// Finding every track of a long playlist can outlast the interaction
+		// token, so a playlist is confirmed as soon as its first track is in
+		// and that message gets the final count if there is still time.
+		var progressID snowflake.ID
+		var onFirst func(*player.Track)
+		if resolve.IsMultiTrack(query) {
+			onFirst = func(first *player.Track) {
+				progressID = b.followupEmbed(event, decorate(playlistEmbed("Adding playlist to "+dest, first)))
+			}
+		}
+		res := b.resolver.Run(l, onFirst)
+		canceled := errors.Is(res.Err, context.Canceled)
+		if res.Count == 0 {
+			switch {
+			case canceled:
+				b.followup(event, "Search canceled.")
+			case res.EnqueueErr != nil:
+				b.followup(event, res.EnqueueErr.Error())
+			default:
 				b.followup(event, fmt.Sprintf("Couldn't find anything for %q.", query))
 			}
 			return
 		}
 
-		dest := "queue"
-		if playNext {
-			dest = "play next"
-		}
 		var embed discord.Embed
-		if trackCount == 1 {
-			embed = trackEmbed(first).WithAuthorName("Added to " + dest)
+		if res.Count == 1 && !canceled {
+			embed = trackEmbed(res.First).WithAuthorName("Added to " + dest)
 		} else {
-			label := fmt.Sprintf("Added %d tracks to %s", trackCount, dest)
-			if resolveErr != nil {
-				label += " (some tracks skipped)"
-			}
-			embed = discord.NewEmbed().
-				WithColor(embedColor).
-				WithAuthorName(label).
-				WithTitle(first.Title).
-				WithDescription(first.Artist)
-			if first.SourceURL != "" {
-				embed = embed.WithURL(first.SourceURL)
-			}
-			if first.ArtworkURL != "" {
-				embed = embed.WithThumbnail(first.ArtworkURL)
-			}
-			if first.RequestedBy != "" {
-				embed = embed.AddField("Requested by", first.RequestedBy, true)
-			}
+			embed = playlistEmbed(playlistLabel(res.Count, dest, res.Err), res.First)
 		}
-		if avatarURL != "" {
-			embed = embed.WithAuthorIcon(avatarURL)
+		embed = decorate(embed)
+		switch {
+		case time.Since(started) > interactionTokenLife:
+		case progressID != 0:
+			b.updateFollowupEmbed(event, progressID, embed)
+		default:
+			b.followupEmbed(event, embed)
 		}
-		if link := b.webGUILink(guildID); link != "" {
-			embed = embed.AddField("Web", "[Open noctune]("+link+")", true)
-		}
-		b.followupEmbed(event, embed)
 	}()
+}
+
+// interactionTokenLife is how long an interaction can be answered. Discord
+// allows 15 minutes; the margin covers the request itself.
+const interactionTokenLife = 14*time.Minute + 30*time.Second
+
+func playlistLabel(count int, dest string, err error) string {
+	noun := "tracks"
+	if count == 1 {
+		noun = "track"
+	}
+	label := fmt.Sprintf("Added %d %s to %s", count, noun, dest)
+	switch {
+	case errors.Is(err, context.Canceled):
+		label += " (stopped early)"
+	case err != nil:
+		label += " (some tracks skipped)"
+	}
+	return label
+}
+
+func playlistEmbed(label string, first *player.Track) discord.Embed {
+	embed := discord.NewEmbed().
+		WithColor(embedColor).
+		WithAuthorName(label).
+		WithTitle(first.Title).
+		WithDescription(first.Artist)
+	if first.SourceURL != "" {
+		embed = embed.WithURL(first.SourceURL)
+	}
+	if first.ArtworkURL != "" {
+		embed = embed.WithThumbnail(first.ArtworkURL)
+	}
+	if first.RequestedBy != "" {
+		embed = embed.AddField("Requested by", first.RequestedBy, true)
+	}
+	return embed
 }
 
 // webGUILink returns the web GUI's URL for a guild, or "" if
@@ -772,9 +818,19 @@ func (b *Bot) followup(event *events.ApplicationCommandInteractionCreate, conten
 	}
 }
 
-func (b *Bot) followupEmbed(event *events.ApplicationCommandInteractionCreate, embed discord.Embed) {
-	if _, err := event.Client().Rest.CreateFollowupMessage(event.ApplicationID(), event.Token(), discord.NewMessageCreate().AddEmbeds(embed)); err != nil {
+// followupEmbed returns the new message's ID, or 0 if sending failed.
+func (b *Bot) followupEmbed(event *events.ApplicationCommandInteractionCreate, embed discord.Embed) snowflake.ID {
+	message, err := event.Client().Rest.CreateFollowupMessage(event.ApplicationID(), event.Token(), discord.NewMessageCreate().AddEmbeds(embed))
+	if err != nil {
 		log.Printf("noctune: followup message: %v", err)
+		return 0
+	}
+	return message.ID
+}
+
+func (b *Bot) updateFollowupEmbed(event *events.ApplicationCommandInteractionCreate, messageID snowflake.ID, embed discord.Embed) {
+	if _, err := event.Client().Rest.UpdateFollowupMessage(event.ApplicationID(), event.Token(), messageID, discord.NewMessageUpdate().WithEmbeds(embed)); err != nil {
+		log.Printf("noctune: update followup message: %v", err)
 	}
 }
 

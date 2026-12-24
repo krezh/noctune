@@ -372,3 +372,32 @@ func TestProcessLimitHonorsContext(t *testing.T) {
 		t.Fatalf("acquireProcess() error = %v, want deadline exceeded", err)
 	}
 }
+
+func TestCallerCancellationIsReported(t *testing.T) {
+	ytDlp, runs := fakeYtDlp(t, "exec sleep 30")
+	client := New(Options{YtDlpPath: ytDlp, MaxProcesses: 3})
+	for name, call := range map[string]func(context.Context) error{
+		"lookup": func(ctx context.Context) error { _, err := client.Search(ctx, "q"); return err },
+		"list":   func(ctx context.Context) error { _, err := client.SearchList(ctx, "q", 5); return err },
+		"playlist": func(ctx context.Context) error {
+			return client.ResolvePlaylistEach(ctx, "https://youtube.com/playlist?list=x", 0, func(*Result, int) error { return nil })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := runCount(t, runs)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() {
+				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+					if b, _ := os.ReadFile(runs); strings.Count(string(b), "run") > before {
+						break
+					}
+				}
+				cancel()
+			}()
+			if err := call(ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("error = %v, want context.Canceled", err)
+			}
+		})
+	}
+}
