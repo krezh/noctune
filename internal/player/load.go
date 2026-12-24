@@ -31,8 +31,8 @@ type Load struct {
 	finishOnce sync.Once
 }
 
-// BeginLoad registers a resolution for generation. It fails if Stop or
-// Leave has invalidated that generation. Finish must be called when done.
+// BeginLoad registers a resolution for generation. It fails if Stop,
+// Clear or Leave has invalidated that generation. Finish must be called when done.
 func (gp *GuildPlayer) BeginLoad(parent context.Context, generation uint64, spec LoadSpec) (*Load, bool) {
 	ctx, finish, ok := gp.BeginResolution(parent, generation)
 	if !ok {
@@ -137,8 +137,8 @@ func (l *Load) Add(track *Track, index int) error {
 }
 
 // Finish ends the load. A load canceled from outside (process shutdown)
-// stays recorded so the next start resumes it; one ended by Stop or Leave,
-// by completing, or by failing is forgotten.
+// stays recorded so the next start resumes it; one ended by Stop, Clear
+// or Leave, by completing, or by failing is forgotten.
 func (l *Load) Finish(err error) {
 	l.finishOnce.Do(func() {
 		l.finish()
@@ -169,10 +169,4 @@ func (l *Load) untrackLocked(keep bool) {
 		gp.restoredLoads = append(gp.restoredLoads, *l.spec)
 	}
 	delete(gp.loads, l.id)
-}
-
-func (gp *GuildPlayer) clearLoadsLocked() {
-	gp.loads = nil
-	gp.restoredLoads = nil
-	gp.loadingCount = 0
 }

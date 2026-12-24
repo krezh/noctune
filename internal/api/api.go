@@ -440,7 +440,7 @@ func (srv *Server) runSearchWorker(guildID string, ch <-chan searchJob) {
 				log.Printf("noctune: web resolve %q: %v", job.query, err)
 			}
 		}
-		if resolve.IsMultiTrack(job.query) {
+		if l.Spec().Multi {
 			// A long playlist must not hold up the searches after it.
 			srv.searchWG.Go(run)
 		} else {
@@ -989,11 +989,14 @@ func (srv *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if botChannelID := gp.Snapshot().VoiceChannelID; !showChannelPicker(sess) && botChannelID != "" && botChannelID != channelID {
+	join := gp.Summon
+	if showChannelPicker(sess) {
+		join = gp.Join
+	}
+	if err := join(r.Context(), channelID); errors.Is(err, player.ErrInOtherChannel) {
 		srv.renderToast(w, "noctune is already in another voice channel.")
 		return
-	}
-	if err := gp.Join(r.Context(), channelID); err != nil {
+	} else if err != nil {
 		srv.renderToast(w, fmt.Sprintf("Couldn't join voice channel: %v", err))
 		return
 	}
@@ -1030,34 +1033,30 @@ func (srv *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := sessionFromContext(r.Context())
-	userChannelID, hasUserChannel := srv.userVoiceChannel(sess, guildID)
-	// Read once: gp.Snapshot() again after the branch below decides could
-	// observe a different value if another request's Join/Leave lands in
-	// between, letting a stale read pass this check against a channel
-	// that's no longer the one in play.
-	botChannelID := gp.Snapshot().VoiceChannelID
-
-	if botChannelID == "" {
+	// An OAuth user has to sit in the bot's channel, as requireVoicePresence
+	// demands for every other action, or summon it to theirs.
+	const joinBotChannel = "Join the voice channel noctune is in to queue tracks."
+	if userChannelID, ok := srv.userVoiceChannel(sess, guildID); ok {
+		if err := gp.Summon(r.Context(), userChannelID); errors.Is(err, player.ErrInOtherChannel) {
+			srv.renderToast(w, joinBotChannel)
+			return
+		} else if err != nil {
+			srv.renderToast(w, fmt.Sprintf("Couldn't join voice channel: %v", err))
+			return
+		}
+	} else {
+		connected := gp.Snapshot().VoiceChannelID != ""
 		switch {
-		case hasUserChannel:
-			if err := gp.Join(r.Context(), userChannelID); err != nil {
-				srv.renderToast(w, fmt.Sprintf("Couldn't join voice channel: %v", err))
-				return
-			}
-		case showChannelPicker(sess):
+		case showChannelPicker(sess) && !connected:
 			srv.renderToast(w, "Join a voice channel first, using the picker below.")
 			return
-		default:
+		case !showChannelPicker(sess) && connected:
+			srv.renderToast(w, joinBotChannel)
+			return
+		case !showChannelPicker(sess):
 			srv.renderToast(w, "Join a voice channel in Discord first.")
 			return
 		}
-	} else if sess != nil && !sess.Trusted && (!hasUserChannel || userChannelID != botChannelID) {
-		// Already connected somewhere, but this OAuth user isn't sitting
-		// in that channel — same restriction requireVoicePresence applies
-		// to every other action, just checked here instead since /play
-		// alone skips that middleware.
-		srv.renderToast(w, "Join the voice channel noctune is in to queue tracks.")
-		return
 	}
 
 	requestedBy, requestedByAvatarURL := "web", ""
@@ -1368,19 +1367,13 @@ func headerKey(pd PanelData) string {
 }
 
 // onVoiceStateUpdate refreshes the web GUI when someone joins or leaves the
-// voice channel the bot is in, and tells the player when someone moves or
-// disconnects the bot itself.
+// voice channel the bot is in. The player reports the bot's own moves.
 func (srv *Server) onVoiceStateUpdate(e *events.GuildVoiceStateUpdate) {
-	gp, ok := srv.players.Lookup(e.VoiceState.GuildID.String())
-	if !ok {
+	if e.VoiceState.UserID == srv.client.ID() {
 		return
 	}
-	if e.VoiceState.UserID == srv.client.ID() {
-		if e.VoiceState.ChannelID == nil {
-			gp.VoiceDisconnected()
-		} else {
-			gp.VoiceMoved(e.VoiceState.ChannelID.String())
-		}
+	gp, ok := srv.players.Lookup(e.VoiceState.GuildID.String())
+	if !ok {
 		return
 	}
 	channelID := gp.Snapshot().VoiceChannelID

@@ -474,31 +474,26 @@ func (h *Handle) SetVolume(pct int) {
 // stays queued in ffmpeg and could override a later one. ffmpeg exiting
 // closes the socket, which ends the wait.
 func (h *Handle) volumeLoop() {
+	var retry <-chan time.Time
 	for {
 		select {
 		case <-h.volumeSignal:
+		case <-retry:
 		case <-h.cleanupDone:
 			return
 		}
-		for {
-			want := h.volume.Load()
-			if want == h.volumeApplied.Load() {
-				break
-			}
-			err := h.sendVolume(int(want))
-			if err == nil {
-				h.volumeApplied.Store(want)
-				continue
-			}
-			if errors.Is(err, errVolumeRejected) {
-				log.Printf("audio: set volume: %v", err)
-				break
-			}
-			select {
-			case <-time.After(volumeRetryDelay):
-			case <-h.cleanupDone:
-				return
-			}
+		retry = nil
+		want := h.volume.Load()
+		if want == h.volumeApplied.Load() {
+			continue
+		}
+		switch err := h.sendVolume(int(want)); {
+		case err == nil:
+			h.volumeApplied.Store(want)
+		case errors.Is(err, errVolumeRejected):
+			log.Printf("audio: set volume: %v", err)
+		default:
+			retry = time.After(volumeRetryDelay)
 		}
 	}
 }

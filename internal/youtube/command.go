@@ -1,7 +1,9 @@
 package youtube
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"os/exec"
 	"syscall"
 	"time"
@@ -22,4 +24,38 @@ func (c *Client) command(ctx context.Context, args ...string) *exec.Cmd {
 	}
 	cmd.WaitDelay = killWaitDelay
 	return cmd
+}
+
+// output runs yt-dlp to completion within timeout and returns what it
+// printed. what describes the call in errors.
+func (c *Client) output(ctx context.Context, timeout time.Duration, what string, args ...string) (string, error) {
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	release, err := c.acquireProcess(runCtx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+
+	cmd := c.command(runCtx, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", commandError(ctx, what, err, stderr.String())
+	}
+	return stdout.String(), nil
+}
+
+// commandError describes a failed yt-dlp run. A killed process only reports
+// "signal: killed", so if the caller gave up, that is returned instead, for
+// errors.Is to recognize.
+func commandError(caller context.Context, what string, err error, stderr string) error {
+	if caller.Err() != nil {
+		return fmt.Errorf("yt-dlp %s: %w", what, caller.Err())
+	}
+	if stderr == "" {
+		return fmt.Errorf("yt-dlp %s: %w", what, err)
+	}
+	return fmt.Errorf("yt-dlp %s: %w: %s", what, err, stderr)
 }

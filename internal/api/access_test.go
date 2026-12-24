@@ -138,3 +138,64 @@ func TestJoinDoesNotPullBotFromAnotherChannel(t *testing.T) {
 	join(user, "")
 	wantChannel("10")
 }
+
+func TestPlayRequiresBotChannel(t *testing.T) {
+	const (
+		joinBot     = "Join the voice channel noctune is in to queue tracks."
+		joinDiscord = "Join a voice channel in Discord first."
+		usePicker   = "Join a voice channel first, using the picker below."
+	)
+	user, trusted := &session{DiscordUserID: "7"}, &session{Trusted: true}
+	for _, tc := range []struct {
+		name                    string
+		sess                    *session
+		botChannel, userChannel snowflake.ID
+		wantToast               string
+		wantChannel             string
+	}{
+		{"summoned", user, 0, 20, "", "20"},
+		{"same channel", user, 20, 20, "", "20"},
+		{"bot in use elsewhere", user, 10, 20, joinBot, "10"},
+		{"user not in voice", user, 10, 0, joinBot, "10"},
+		{"nobody in voice", user, 0, 0, joinDiscord, ""},
+		{"token session", trusted, 10, 0, "", "10"},
+		{"token session, not joined", trusted, 0, 0, usePicker, ""},
+		{"no auth, not joined", nil, 0, 0, usePicker, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newAccessTestServer(t, &config.Config{})
+			srv.searchCtx = context.Background()
+			srv.searchCh = map[string]chan searchJob{"123": make(chan searchJob, 1)}
+			gp, err := srv.players.Get("123")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.botChannel != 0 {
+				if err := gp.Join(context.Background(), tc.botChannel.String()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.userChannel != 0 {
+				srv.client.Caches.AddVoiceState(discord.VoiceState{GuildID: 123, UserID: 7, ChannelID: &tc.userChannel})
+			}
+			req := httptest.NewRequest(http.MethodPost, "/g/123/play", strings.NewReader("query=song"))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.SetPathValue("guildID", "123")
+			if tc.sess != nil {
+				req = req.WithContext(contextWithSession(req.Context(), tc.sess))
+			}
+			rr := httptest.NewRecorder()
+			srv.handlePlay(rr, req)
+
+			if !strings.Contains(rr.Body.String(), tc.wantToast) {
+				t.Fatalf("response = %q, want toast %q", rr.Body, tc.wantToast)
+			}
+			if queued := len(srv.searchCh["123"]) == 1; queued != (tc.wantToast == "") {
+				t.Fatalf("search queued = %v", queued)
+			}
+			if got := gp.Snapshot().VoiceChannelID; got != tc.wantChannel {
+				t.Fatalf("bot channel = %q, want %q", got, tc.wantChannel)
+			}
+		})
+	}
+}

@@ -231,13 +231,7 @@ func (c *Client) ResolvePlaylistEach(ctx context.Context, playlistURL string, sk
 	}
 
 	if err := cmd.Wait(); err != nil {
-		if caller.Err() != nil {
-			return fmt.Errorf("yt-dlp playlist %q: %w", playlistURL, caller.Err())
-		}
-		if stderr.Len() > 0 {
-			return fmt.Errorf("yt-dlp playlist %q: %w: %s", playlistURL, err, stderr.String())
-		}
-		return fmt.Errorf("yt-dlp playlist %q: %w", playlistURL, err)
+		return commandError(caller, fmt.Sprintf("playlist %q", playlistURL), err, stderr.String())
 	}
 	return nil
 }
@@ -267,34 +261,19 @@ func (c *Client) Search(ctx context.Context, query string) (*Result, error) {
 // individually — unlike Search (used only at actual queue time), that's
 // fast enough to run once per debounced keystroke pause.
 func (c *Client) SearchList(ctx context.Context, query string, n int) ([]*Result, error) {
-	caller := ctx
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	release, err := c.acquireProcess(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
-	cmd := c.command(ctx,
+	stdout, err := c.output(ctx, 8*time.Second, fmt.Sprintf("search %q", query),
 		"-j",
 		"--flat-playlist",
 		"--no-warnings",
 		"--skip-download",
 		fmt.Sprintf("ytsearch%d:%s", n, query),
 	)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if caller.Err() != nil {
-			return nil, fmt.Errorf("yt-dlp search %q: %w", query, caller.Err())
-		}
-		return nil, fmt.Errorf("yt-dlp search %q: %w: %s", query, err, stderr.String())
+	if err != nil {
+		return nil, err
 	}
 
 	var results []*Result
-	for line := range strings.SplitSeq(strings.TrimSpace(stdout.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(stdout), "\n") {
 		if line == "" {
 			continue
 		}
@@ -433,36 +412,19 @@ func (c *Client) enforceCacheLimitLocked() error {
 }
 
 func (c *Client) run(ctx context.Context, target string) (*Result, error) {
-	// A killed yt-dlp only reports "signal: killed", so a cancellation by
-	// the caller is returned as such for errors.Is to recognize.
-	caller := ctx
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	release, err := c.acquireProcess(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
-	cmd := c.command(ctx,
+	stdout, err := c.output(ctx, 20*time.Second, fmt.Sprintf("lookup %q", target),
 		"-j",
 		"--no-playlist",
 		"--skip-download",
 		"--js-runtimes", jsRuntime,
 		target,
 	)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if caller.Err() != nil {
-			return nil, fmt.Errorf("yt-dlp lookup %q: %w", target, caller.Err())
-		}
-		return nil, fmt.Errorf("yt-dlp lookup %q: %w: %s", target, err, stderr.String())
+	if err != nil {
+		return nil, err
 	}
 
 	// ytsearch1: can still emit nothing if there were no results.
-	line := strings.TrimSpace(stdout.String())
+	line := strings.TrimSpace(stdout)
 	if line == "" {
 		return nil, fmt.Errorf("no results for %q", target)
 	}

@@ -790,6 +790,7 @@ func TestVoiceLossRequeuesTrackAndRejoins(t *testing.T) {
 	gp := &GuildPlayer{
 		GuildID:          "123",
 		createVoiceConn:  func(snowflake.ID) voiceConnection { return fresh },
+		inVoice:          func() bool { return true },
 		cfg:              &config.Config{IdleDisconnectSeconds: 0},
 		voiceConn:        lost,
 		voiceChannelID:   "456",
@@ -851,7 +852,7 @@ func TestVoiceLossRejoinYieldsToLeave(t *testing.T) {
 	if err := gp.Leave(); err != nil {
 		t.Fatal(err)
 	}
-	if err := gp.join(context.Background(), "456", true); !errors.Is(err, errRejoinAbandoned) {
-		t.Fatalf("join(rejoin) after Leave = %v, want errRejoinAbandoned", err)
+	if err := gp.rejoinOnce(context.Background(), "456"); !errors.Is(err, errRejoinAbandoned) {
+		t.Fatalf("rejoinOnce() after Leave = %v, want errRejoinAbandoned", err)
 	}
 }

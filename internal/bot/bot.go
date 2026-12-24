@@ -95,6 +95,7 @@ func New(cfg *config.Config, client *bot.Client, players *player.Manager, resolv
 		OnReady:                         b.onReady,
 		OnGuildReady:                    b.onGuildReady,
 		OnGuildJoin:                     b.onGuildJoin,
+		OnGuildVoiceStateUpdate:         b.onVoiceStateUpdate,
 		OnApplicationCommandInteraction: b.onInteraction,
 	})
 	b.watchWG.Add(2)
@@ -155,6 +156,23 @@ func (b *Bot) onReady(event *events.Ready) {
 	}
 	if err != nil {
 		log.Printf("noctune: register slash commands: %v", err)
+	}
+}
+
+// onVoiceStateUpdate tells the player when someone moves or disconnects the
+// bot itself.
+func (b *Bot) onVoiceStateUpdate(event *events.GuildVoiceStateUpdate) {
+	if event.VoiceState.UserID != b.Client.ID() {
+		return
+	}
+	gp, ok := b.players.Lookup(event.VoiceState.GuildID.String())
+	if !ok {
+		return
+	}
+	if event.VoiceState.ChannelID == nil {
+		gp.VoiceDisconnected()
+	} else {
+		gp.VoiceMoved(event.VoiceState.ChannelID.String())
 	}
 }
 
@@ -294,10 +312,6 @@ func (b *Bot) handlePlay(event *events.ApplicationCommandInteractionCreate, guil
 		b.followup(event, "noctune is shutting down.")
 		return
 	}
-	if botChannelID := gp.Snapshot().VoiceChannelID; botChannelID != "" && botChannelID != channelID {
-		b.followup(event, "Join the voice channel noctune is in to queue tracks.")
-		return
-	}
 
 	// Run blocking work (voice join + resolve) off the event-dispatch goroutine.
 	// conn.Open waits for gateway events (voice state update, voice server
@@ -305,7 +319,10 @@ func (b *Bot) handlePlay(event *events.ApplicationCommandInteractionCreate, guil
 	go func() {
 		joinCtx, joinCancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer joinCancel()
-		if err := gp.Join(joinCtx, channelID); err != nil {
+		if err := gp.Summon(joinCtx, channelID); errors.Is(err, player.ErrInOtherChannel) {
+			b.followup(event, "Join the voice channel noctune is in to queue tracks.")
+			return
+		} else if err != nil {
 			b.followup(event, fmt.Sprintf("Couldn't join your voice channel: %v", err))
 			return
 		}
@@ -349,7 +366,7 @@ func (b *Bot) handlePlay(event *events.ApplicationCommandInteractionCreate, guil
 		// and that message gets the final count if there is still time.
 		var progressID snowflake.ID
 		var onFirst func(*player.Track)
-		if resolve.IsMultiTrack(query) {
+		if l.Spec().Multi {
 			onFirst = func(first *player.Track) {
 				progressID = b.followupEmbed(event, decorate(playlistEmbed("Adding playlist to "+dest, first)))
 			}
@@ -404,22 +421,16 @@ func playlistLabel(count int, dest string, err error) string {
 	return label
 }
 
+// playlistEmbed shows a playlist's first track, without the album and length
+// that would only describe that one track.
 func playlistEmbed(label string, first *player.Track) discord.Embed {
-	embed := discord.NewEmbed().
-		WithColor(embedColor).
-		WithAuthorName(label).
-		WithTitle(first.Title).
-		WithDescription(first.Artist)
-	if first.SourceURL != "" {
-		embed = embed.WithURL(first.SourceURL)
-	}
-	if first.ArtworkURL != "" {
-		embed = embed.WithThumbnail(first.ArtworkURL)
-	}
-	if first.RequestedBy != "" {
-		embed = embed.AddField("Requested by", first.RequestedBy, true)
-	}
-	return embed
+	return trackEmbed(&player.Track{
+		Title:       first.Title,
+		Artist:      first.Artist,
+		SourceURL:   first.SourceURL,
+		ArtworkURL:  first.ArtworkURL,
+		RequestedBy: first.RequestedBy,
+	}).WithAuthorName(label)
 }
 
 // webGUILink returns the web GUI's URL for a guild, or "" if

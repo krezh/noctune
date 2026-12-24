@@ -299,25 +299,51 @@ func (m *Manager) Close(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// Join connects to channelID, moving there from any other channel.
 func (gp *GuildPlayer) Join(ctx context.Context, channelID string) error {
-	return gp.join(ctx, channelID, false)
+	return gp.join(ctx, channelID, func() error { return nil })
+}
+
+// ErrInOtherChannel is what Summon returns when the bot is in use elsewhere.
+var ErrInOtherChannel = errors.New("already in another voice channel")
+
+// Summon joins channelID on behalf of a user sitting in it. Unlike Join it
+// never pulls the bot out of another channel.
+func (gp *GuildPlayer) Summon(ctx context.Context, channelID string) error {
+	return gp.join(ctx, channelID, func() error {
+		if gp.voiceConn != nil && gp.voiceChannelID != channelID {
+			return ErrInOtherChannel
+		}
+		return nil
+	})
 }
 
 var errRejoinAbandoned = errors.New("voice rejoin no longer wanted")
 
-// join connects to channelID. A rejoin only goes ahead while the player is
-// still disconnected and waiting to get back into that channel, so a Leave
-// or a Join elsewhere in the meantime wins.
-func (gp *GuildPlayer) join(ctx context.Context, channelID string, rejoin bool) error {
+// rejoinOnce goes ahead only while the player is still disconnected and
+// waiting to get back into channelID, so a Leave or a Join elsewhere in the
+// meantime wins.
+func (gp *GuildPlayer) rejoinOnce(ctx context.Context, channelID string) error {
+	return gp.join(ctx, channelID, func() error {
+		if gp.closed || gp.voiceConn != nil || gp.restoreChannelID != channelID {
+			return errRejoinAbandoned
+		}
+		return nil
+	})
+}
+
+// join connects to channelID unless check, called with gp.mu held once any
+// other voice transition has finished, returns an error.
+func (gp *GuildPlayer) join(ctx context.Context, channelID string, check func() error) error {
 	if err := gp.lockVoiceTransition(ctx); err != nil {
 		return err
 	}
 	defer gp.voiceMu.Unlock()
 
 	gp.mu.Lock()
-	if rejoin && (gp.closed || gp.voiceConn != nil || gp.restoreChannelID != channelID) {
+	if err := check(); err != nil {
 		gp.mu.Unlock()
-		return errRejoinAbandoned
+		return err
 	}
 	if gp.closed {
 		gp.mu.Unlock()
@@ -435,7 +461,7 @@ func (gp *GuildPlayer) leaveIf(ctx context.Context, cond func() bool) error {
 	trackCancel := gp.trackCancel
 	gp.trackCancel = nil
 	gp.playbackGen++
-	resolutionCancels := gp.invalidateResolutionsLocked()
+	gp.cancelLoadsLocked()
 	conn := gp.voiceConn
 	gp.voiceConn = nil
 	gp.voiceChannelID = ""
@@ -443,12 +469,8 @@ func (gp *GuildPlayer) leaveIf(ctx context.Context, cond func() bool) error {
 	gp.queue = nil
 	gp.current = nil
 	gp.status = StatusIdle
-	gp.clearLoadsLocked()
 	gp.mu.Unlock()
 
-	for _, cancel := range resolutionCancels {
-		cancel()
-	}
 	if trackCancel != nil {
 		trackCancel()
 	}
@@ -743,14 +765,10 @@ func (gp *GuildPlayer) Stop() error {
 	trackCancel := gp.trackCancel
 	gp.trackCancel = nil
 	gp.playbackGen++
-	resolutionCancels := gp.invalidateResolutionsLocked()
+	gp.cancelLoadsLocked()
 	gp.queue = nil
 	gp.loop = LoopOff
-	gp.clearLoadsLocked()
 	gp.mu.Unlock()
-	for _, cancel := range resolutionCancels {
-		cancel()
-	}
 	if trackCancel != nil {
 		trackCancel()
 	}
@@ -798,14 +816,17 @@ func (gp *GuildPlayer) BeginResolution(parent context.Context, generation uint64
 	return ctx, finish, true
 }
 
-func (gp *GuildPlayer) invalidateResolutionsLocked() []context.CancelFunc {
+// cancelLoadsLocked cancels and forgets every search and playlist still
+// loading, including those left over from before a restart.
+func (gp *GuildPlayer) cancelLoadsLocked() {
 	gp.resolutionGen++
-	cancels := make([]context.CancelFunc, 0, len(gp.resolutionCancel))
 	for _, cancel := range gp.resolutionCancel {
-		cancels = append(cancels, cancel)
+		cancel()
 	}
 	gp.resolutionCancel = make(map[uint64]context.CancelFunc)
-	return cancels
+	gp.loads = nil
+	gp.restoredLoads = nil
+	gp.loadingCount = 0
 }
 
 // SetVolume changes playback volume. A currently playing track's encoder
@@ -863,12 +884,8 @@ func (gp *GuildPlayer) Shuffle() {
 func (gp *GuildPlayer) Clear() {
 	gp.mu.Lock()
 	gp.queue = nil
-	resolutionCancels := gp.invalidateResolutionsLocked()
-	gp.clearLoadsLocked()
+	gp.cancelLoadsLocked()
 	gp.mu.Unlock()
-	for _, cancel := range resolutionCancels {
-		cancel()
-	}
 	gp.notify()
 }
 
@@ -1148,7 +1165,7 @@ const (
 // same from here, except that Discord has already reported it gone; the bot
 // stays out then.
 func (gp *GuildPlayer) handleVoiceLost(handle playbackHandle, track *Track, playbackGen uint64, conn voiceConnection) {
-	if gp.inVoice != nil && !gp.inVoice() {
+	if !gp.inVoice() {
 		gp.leaveConn(conn)
 		return
 	}
@@ -1196,7 +1213,7 @@ func (gp *GuildPlayer) rejoin(channelID string) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), voiceRejoinTimeout)
-		err := gp.join(ctx, channelID, true)
+		err := gp.rejoinOnce(ctx, channelID)
 		cancel()
 		switch {
 		case err == nil:
