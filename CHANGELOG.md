@@ -7,6 +7,33 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.5.0](https://github.com/krezh/noctune/compare/0.4.2...0.5.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deps:** Update module github.com/disgoorg/disgo (v0.20.1-0.20261220232347-a71649e17d62 ➔ v0.21.0) ([#61](https://github.com/krezh/noctune/issues/61))
+
+### Features
+
+* **deps:** Update module github.com/disgoorg/disgo (v0.20.1-0.20261220232347-a71649e17d62 ➔ v0.21.0) ([#61](https://github.com/krezh/noctune/issues/61)) ([d49914a](https://github.com/krezh/noctune/commit/d49914a50f15da663cb240eb9ed03b0a3e89ec61))
+
+
+### Bug Fixes
+
+* correct voice, queue, restart and playlist handling ([dc10f6c](https://github.com/krezh/noctune/commit/dc10f6cf976ddfaf6d2074cc821e5cb994888b26))
+* **deps:** update github.com/disgoorg/disgo digest (082eb7c ➔ 554c89d) ([#57](https://github.com/krezh/noctune/issues/57)) ([b96fe6d](https://github.com/krezh/noctune/commit/b96fe6da2fb17bcc6f7555119d98072535a3c3aa))
+* **deps:** update github.com/disgoorg/disgo digest (1eab7cf ➔ 082eb7c) ([#56](https://github.com/krezh/noctune/issues/56)) ([fb1caf8](https://github.com/krezh/noctune/commit/fb1caf8d4d86937e5eb2067d7bdf3ab9b493ac8a))
+* **deps:** update github.com/disgoorg/disgo digest (554c89d ➔ a71649e) ([#60](https://github.com/krezh/noctune/issues/60)) ([3f4026d](https://github.com/krezh/noctune/commit/3f4026d20814c6a024b8070798ff120ff0358583))
+* **deps:** update github.com/disgoorg/disgo digest (dd821aa ➔ 1eab7cf) ([#54](https://github.com/krezh/noctune/issues/54)) ([8890203](https://github.com/krezh/noctune/commit/8890203ddbc7bd1ec61dd1b8feb502feb9e3ff10))
+* **deps:** update module github.com/thomas-vilte/dave-go (v0.6.0 ➔ v0.6.1) ([#62](https://github.com/krezh/noctune/issues/62)) ([7442389](https://github.com/krezh/noctune/commit/74423893397d235c420aded0b83621e7c2f166dd))
+* stop hangs, leaked downloads and access gaps ([3912bc4](https://github.com/krezh/noctune/commit/3912bc416166dd2e814ea3f663022a8f81338f45))
+
+
+### Code Refactoring
+
+* share voice join, load cancellation and yt-dlp handling ([ec452cc](https://github.com/krezh/noctune/commit/ec452cc2c6947c2dac5159ce719fc745c4f023b7))
+
 ## [0.4.2](https://github.com/krezh/noctune/compare/0.4.1...0.4.2) (2026-12-15)
 
 
