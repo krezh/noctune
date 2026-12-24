@@ -117,7 +117,7 @@ type playbackHandle interface {
 	Pause()
 	Resume()
 	Stop()
-	SetVolume(int) error
+	SetVolume(int)
 	Done() <-chan error
 	Position() time.Duration
 }
@@ -155,6 +155,7 @@ type GuildPlayer struct {
 	volume           int
 	loop             LoopMode
 	handle           playbackHandle
+	skipped          playbackHandle // the handle Skip or PlayNow stopped
 	trackCancel      context.CancelFunc
 	playbackGen      uint64
 	resolutionGen    uint64
@@ -272,6 +273,10 @@ func (m *Manager) Close(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 
+	// Save every guild before disconnecting any, which can use up ctx.
+	for _, gp := range players {
+		gp.freeze()
+	}
 	errs := make([]error, 0, len(players)+1)
 	for _, gp := range players {
 		if err := gp.close(ctx); err != nil {
@@ -541,6 +546,7 @@ func (gp *GuildPlayer) Requeue(historyID, requestedBy, requestedByAvatarURL stri
 func (gp *GuildPlayer) Skip() error {
 	gp.mu.Lock()
 	handle := gp.handle
+	gp.skipped = handle
 	gp.mu.Unlock()
 	if handle == nil {
 		return fmt.Errorf("nothing is playing")
@@ -583,6 +589,7 @@ func (gp *GuildPlayer) PlayNow(id string) error {
 		return err
 	}
 	handle := gp.handle
+	gp.skipped = handle
 	gp.mu.Unlock()
 	gp.notify()
 
@@ -752,15 +759,11 @@ func (gp *GuildPlayer) SetVolume(volume int) error {
 	}
 	gp.mu.Lock()
 	gp.volume = volume
-	handle := gp.handle
+	if gp.handle != nil {
+		gp.handle.SetVolume(volume)
+	}
 	gp.mu.Unlock()
 	gp.notify()
-
-	if handle != nil {
-		if err := handle.SetVolume(volume); err != nil {
-			return fmt.Errorf("change volume: %w", err)
-		}
-	}
 	return nil
 }
 
@@ -1011,7 +1014,9 @@ func (gp *GuildPlayer) playbackLoop() {
 		}
 		gp.handle = handle
 		gp.pendingPos = 0
-		currentVolume := gp.volume
+		if gp.volume != volume {
+			handle.SetVolume(gp.volume)
+		}
 		if startPaused {
 			handle.Pause()
 			gp.status = StatusPaused
@@ -1021,11 +1026,6 @@ func (gp *GuildPlayer) playbackLoop() {
 		gp.mu.Unlock()
 		if startAt == 0 && !resumed {
 			gp.addHistory(track)
-		}
-		if currentVolume != volume {
-			if err := handle.SetVolume(currentVolume); err != nil {
-				log.Printf("noctune: apply current volume for %q: %v", track.Title, err)
-			}
 		}
 		voiceConn.SetOpusFrameProvider(handle)
 		gp.notify()
@@ -1128,12 +1128,16 @@ func (gp *GuildPlayer) finishPlayback(handle playbackHandle, track *Track, playb
 		gp.mu.Unlock()
 		return false
 	}
+	skipped := gp.skipped == handle
+	gp.skipped = nil
 	gp.handle = nil
 	gp.trackCancel = nil
 	switch {
 	case playErr != nil:
 	case gp.loop == LoopTrack:
-		gp.queue = append([]*Track{track}, gp.queue...)
+		if !skipped {
+			gp.queue = append([]*Track{track}, gp.queue...)
+		}
 	case gp.loop == LoopQueue:
 		gp.queue = append(gp.queue, track)
 	}

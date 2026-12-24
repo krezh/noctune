@@ -102,7 +102,7 @@ func (c *Client) startDownload(watchURL, finalPath string, release func()) (*dow
 	}
 
 	dctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(dctx, c.ytDlpPath,
+	cmd := c.command(dctx,
 		"--js-runtimes", jsRuntime,
 		"-f", "bestaudio/best",
 		"-o", "-",

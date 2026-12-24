@@ -18,7 +18,6 @@ import (
 	"log"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -194,7 +193,7 @@ func (c *Client) ResolvePlaylistEach(ctx context.Context, playlistURL string, sk
 	if skip > 0 {
 		args = append(args, "--playlist-items", fmt.Sprintf("%d:", skip+1))
 	}
-	cmd := exec.CommandContext(ctx, c.ytDlpPath, append(args, playlistURL)...)
+	cmd := c.command(ctx, append(args, playlistURL)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("yt-dlp stdout pipe: %w", err)
@@ -219,13 +218,13 @@ func (c *Client) ResolvePlaylistEach(ctx context.Context, playlistURL string, sk
 			continue
 		}
 		if err := fn(entry.toResult(), index-1); err != nil {
-			_ = cmd.Process.Kill()
+			cancel()
 			_ = cmd.Wait()
 			return err
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		_ = cmd.Process.Kill()
+		cancel()
 		_ = cmd.Wait()
 		return fmt.Errorf("yt-dlp playlist read: %w", err)
 	}
@@ -272,7 +271,7 @@ func (c *Client) SearchList(ctx context.Context, query string, n int) ([]*Result
 	}
 	defer release()
 
-	cmd := exec.CommandContext(ctx, c.ytDlpPath,
+	cmd := c.command(ctx,
 		"-j",
 		"--flat-playlist",
 		"--no-warnings",
@@ -434,7 +433,7 @@ func (c *Client) run(ctx context.Context, target string) (*Result, error) {
 	}
 	defer release()
 
-	cmd := exec.CommandContext(ctx, c.ytDlpPath,
+	cmd := c.command(ctx,
 		"-j",
 		"--no-playlist",
 		"--skip-download",

@@ -305,6 +305,9 @@ type Server struct {
 	oauthCfg *oauth2.Config
 	avatars  *avatarCache
 
+	streamsDone  chan struct{} // closed to end every open event stream
+	closeStreams sync.Once
+
 	searchMu     sync.Mutex
 	searchCh     map[string]chan searchJob
 	searchCtx    context.Context
@@ -332,6 +335,7 @@ func New(cfg *config.Config, client *bot.Client, players *player.Manager, resolv
 		cfg: cfg, client: client, players: players, resolver: resolver, tmpl: tmpl, bot: newBotView(self.User),
 		sessions:     newSessionStore(cfg.SessionSecret),
 		avatars:      newAvatarCache(cfg.AvatarCacheMaxBytes),
+		streamsDone:  make(chan struct{}),
 		searchCh:     make(map[string]chan searchJob),
 		searchCtx:    searchCtx,
 		searchCancel: searchCancel,
@@ -435,6 +439,12 @@ func (srv *Server) runSearchWorker(guildID string, ch <-chan searchJob) {
 			log.Printf("noctune: web resolve %q: %v", job.query, err)
 		}
 	}
+}
+
+// CloseStreams ends every open event stream. They never finish on their own,
+// so http.Server.Shutdown would otherwise wait for them until it times out.
+func (srv *Server) CloseStreams() {
+	srv.closeStreams.Do(func() { close(srv.streamsDone) })
 }
 
 func (srv *Server) Close(ctx context.Context) error {
@@ -558,7 +568,7 @@ func (srv *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		sess, ok := srv.sessions.get(c.Value)
-		if !ok {
+		if !ok || (sess.Trusted && !srv.sessions.matchesToken(sess, srv.cfg.WebAuthToken)) {
 			srv.redirectLogin(w, r)
 			return
 		}
@@ -672,7 +682,7 @@ func (srv *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		srv.render(w, "page:login", srv.loginPageData(r, "Invalid token."))
 		return
 	}
-	sessID, err := srv.sessions.create(&session{Trusted: true})
+	sessID, err := srv.sessions.create(&session{Trusted: true, TokenHash: srv.sessions.tokenHash(srv.cfg.WebAuthToken)})
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -925,6 +935,8 @@ func (srv *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			send(st)
 		case <-r.Context().Done():
 			return
+		case <-srv.streamsDone:
+			return
 		case <-revoked:
 			return
 		case <-expired:
@@ -943,7 +955,8 @@ func (srv *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 // sessions, which pick from the dropdown-of-any-channel) or, for a
 // Discord OAuth session, resolves and joins whichever channel the
 // logged-in user is currently sitting in themselves — "summon to my
-// channel" rather than letting them park the bot somewhere they aren't.
+// channel" rather than letting them park the bot somewhere they aren't. They
+// can't pull it out of another channel, the same rule handlePlay applies.
 func (srv *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	guildID := r.PathValue("guildID")
 	sess := sessionFromContext(r.Context())
@@ -966,6 +979,10 @@ func (srv *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	gp, ok := srv.requestPlayer(w, guildID)
 	if !ok {
+		return
+	}
+	if botChannelID := gp.Snapshot().VoiceChannelID; !showChannelPicker(sess) && botChannelID != "" && botChannelID != channelID {
+		srv.renderToast(w, "noctune is already in another voice channel.")
 		return
 	}
 	if err := gp.Join(r.Context(), channelID); err != nil {

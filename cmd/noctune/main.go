@@ -25,7 +25,12 @@ import (
 )
 
 const (
-	shutdownTimeout   = 10 * time.Second
+	// The web steps get their own short limits so that they can't use up the
+	// time the players and Discord need. All of it together stays under the
+	// 10 seconds Docker waits before killing the container.
+	webShutdownTimeout = 2 * time.Second
+	shutdownTimeout    = 5 * time.Second
+
 	readHeaderTimeout = 5 * time.Second
 	readTimeout       = 15 * time.Second
 	idleTimeout       = 60 * time.Second
@@ -78,6 +83,7 @@ func run(ctx context.Context) error {
 	}
 
 	httpServer := newHTTPServer(cfg.WebListenAddr, webServer.Handler())
+	httpServer.RegisterOnShutdown(webServer.CloseStreams)
 	serverErr := make(chan error, 1)
 	go func() {
 		log.Printf("noctune: web GUI listening on %s", cfg.WebListenAddr)
@@ -94,17 +100,21 @@ func run(ctx context.Context) error {
 	case serveErr = <-serverErr:
 	}
 	log.Println("noctune: shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
+	webCtx, cancelWeb := context.WithTimeout(context.Background(), webShutdownTimeout)
+	defer cancelWeb()
 
 	var shutdownErrs []error
-	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+	if err := httpServer.Shutdown(webCtx); err != nil {
 		shutdownErrs = append(shutdownErrs, fmt.Errorf("shut down web server: %w", err))
 		_ = httpServer.Close()
 	}
-	if err := webServer.Close(shutdownCtx); err != nil {
+	workersCtx, cancelWorkers := context.WithTimeout(context.Background(), webShutdownTimeout)
+	defer cancelWorkers()
+	if err := webServer.Close(workersCtx); err != nil {
 		shutdownErrs = append(shutdownErrs, fmt.Errorf("close web workers: %w", err))
 	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
 	if err := players.Close(shutdownCtx); err != nil {
 		shutdownErrs = append(shutdownErrs, fmt.Errorf("close players: %w", err))
 	}

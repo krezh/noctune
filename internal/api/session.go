@@ -26,7 +26,8 @@ const sessionTTL = 7 * 24 * time.Hour
 // A WEB_AUTH_TOKEN login sets Trusted true and leaves the rest zero —
 // it carries no Discord identity, so it cannot be voice-gated and is
 // granted access to every guild, exactly like the old shared-token
-// cookie did.
+// cookie did. TokenHash ties it to the token it was created with, so changing
+// or removing WEB_AUTH_TOKEN ends the session.
 type session struct {
 	ID             string              `json:"i"`
 	DiscordUserID  string              `json:"u,omitempty"`
@@ -34,6 +35,7 @@ type session struct {
 	AvatarURL      string              `json:"a,omitempty"`
 	AllowedGuildID map[string]struct{} `json:"g,omitempty"`
 	Trusted        bool                `json:"t,omitempty"`
+	TokenHash      string              `json:"h,omitempty"`
 	ExpiresAt      time.Time           `json:"e"`
 }
 
@@ -82,6 +84,15 @@ func (s *sessionStore) sign(payload []byte) string {
 	mac := hmac.New(sha256.New, s.key)
 	mac.Write(payload)
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// tokenHash is keyed because the session payload is readable by its holder.
+func (s *sessionStore) tokenHash(token string) string {
+	return s.sign([]byte("web-auth-token:" + token))
+}
+
+func (s *sessionStore) matchesToken(sess *session, token string) bool {
+	return token != "" && hmac.Equal([]byte(sess.TokenHash), []byte(s.tokenHash(token)))
 }
 
 func (s *sessionStore) create(sess *session) (string, error) {

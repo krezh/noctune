@@ -239,6 +239,32 @@ func TestAbandonedDownloadStops(t *testing.T) {
 	}
 }
 
+func TestAbandonedDownloadKillsHelperProcesses(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	ytDlp, _ := fakeYtDlp(t, "printf 'start'\nsleep 30 &\nwait")
+	client := New(Options{YtDlpPath: ytDlp, MaxProcesses: 1})
+	client.linger = 10 * time.Millisecond
+
+	stream, err := client.OpenStream(context.Background(), "https://www.youtube.com/watch?v=live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(stream, make([]byte, 5)); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	release, err := client.acquireProcess(ctx)
+	if err != nil {
+		t.Fatal("process slot still held: the helper kept the download running")
+	}
+	release()
+}
+
 func TestStreamReadStopsWithContext(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	ytDlp, _ := fakeYtDlp(t, "exec sleep 30")

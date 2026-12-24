@@ -64,7 +64,7 @@ func (h *blockingPlaybackHandle) Pause() {
 }
 func (h *blockingPlaybackHandle) Resume()                 {}
 func (h *blockingPlaybackHandle) Stop()                   {}
-func (h *blockingPlaybackHandle) SetVolume(int) error     { return nil }
+func (h *blockingPlaybackHandle) SetVolume(int)           {}
 func (h *blockingPlaybackHandle) Done() <-chan error      { return h.done }
 func (h *blockingPlaybackHandle) Position() time.Duration { return 0 }
 
@@ -340,6 +340,28 @@ func TestPlaybackCompletionAppliesLoopMode(t *testing.T) {
 				if got := state.Queue[i].ID; got != want {
 					t.Fatalf("queue[%d] = %q, want %q", i, got, want)
 				}
+			}
+		})
+	}
+}
+
+func TestSkippingMovesOnWhileLoopingTrack(t *testing.T) {
+	for name, skip := range map[string]func(*GuildPlayer) error{
+		"skip":     (*GuildPlayer).Skip,
+		"play now": func(gp *GuildPlayer) error { return gp.PlayNow("next") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			handle := &blockingPlaybackHandle{done: make(chan error, 1)}
+			current := &Track{ID: "current", Title: "current"}
+			gp := newQueueTestPlayer(current, &Track{ID: "next", Title: "next"})
+			gp.handle = handle
+			gp.loop = LoopTrack
+			if err := skip(gp); err != nil {
+				t.Fatal(err)
+			}
+			gp.finishPlayback(handle, current, 0, nil)
+			if got := queueTitles(gp.queue); !slices.Equal(got, []string{"next"}) {
+				t.Fatalf("queue = %v, want [next]", got)
 			}
 		})
 	}

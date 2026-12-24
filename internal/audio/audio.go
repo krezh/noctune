@@ -37,9 +37,12 @@ const frameDuration = 20 * time.Millisecond
 // before it becomes an audible gap.
 const frameBufferSize = 250
 
-// zmqCommandTimeout bounds a single live volume change over the azmq
-// control socket.
-const zmqCommandTimeout = 3 * time.Second
+// zmqDialTimeout bounds connecting to the azmq control socket, and
+// volumeRetryDelay is the wait before trying again when that fails.
+const (
+	zmqDialTimeout   = 3 * time.Second
+	volumeRetryDelay = 100 * time.Millisecond
+)
 
 // loudnormLookahead is how much input loudnorm's dynamic mode buffers
 // before it emits its first frame (libavfilter/af_loudnorm.c, 3000ms).
@@ -81,7 +84,10 @@ type Handle struct {
 	ogg       *oggDemuxer
 	stream    io.Closer
 	zmqSocket string
-	volumeMu  sync.Mutex // serializes SetVolume calls against one another
+
+	volume        atomic.Int32  // wanted level, in percent
+	volumeApplied atomic.Int32  // level ffmpeg last confirmed
+	volumeSignal  chan struct{} // wakes volumeLoop after SetVolume
 
 	stderrMu   sync.Mutex
 	stderrBuf  bytes.Buffer
@@ -223,20 +229,24 @@ func Play(stream io.ReadCloser, opts Options) (*Handle, error) {
 	}
 
 	h := &Handle{
-		cmd:         cmd,
-		ogg:         newOggDemuxer(stdout),
-		stream:      stream,
-		zmqSocket:   sockPath,
-		stopCh:      make(chan struct{}),
-		doneCh:      make(chan error, 1),
-		cleanupDone: make(chan struct{}),
-		frames:      make(chan []byte, frameBufferSize),
-		stderrDone:  make(chan struct{}),
+		cmd:          cmd,
+		ogg:          newOggDemuxer(stdout),
+		stream:       stream,
+		zmqSocket:    sockPath,
+		volumeSignal: make(chan struct{}, 1),
+		stopCh:       make(chan struct{}),
+		doneCh:       make(chan error, 1),
+		cleanupDone:  make(chan struct{}),
+		frames:       make(chan []byte, frameBufferSize),
+		stderrDone:   make(chan struct{}),
 	}
 	h.position.Store(int64(opts.StartAt))
+	h.volume.Store(int32(vol))
+	h.volumeApplied.Store(int32(vol))
 	log.Printf("audio: encode session started")
 	go h.readStderr(stderr)
 	go h.readLoop()
+	go h.volumeLoop()
 	return h, nil
 }
 
@@ -447,14 +457,56 @@ func (h *Handle) Resume() {
 	h.mu.Unlock()
 }
 
-// SetVolume changes the running ffmpeg encoder's volume filter live, over
-// its azmq control socket, so a mid-track volume change doesn't restart
-// the track.
-func (h *Handle) SetVolume(pct int) error {
-	h.volumeMu.Lock()
-	defer h.volumeMu.Unlock()
+// SetVolume changes the volume without restarting the track. It never
+// blocks: volumeLoop passes the level on once ffmpeg can take it.
+func (h *Handle) SetVolume(pct int) {
+	h.volume.Store(int32(pct))
+	select {
+	case h.volumeSignal <- struct{}{}:
+	default:
+	}
+}
 
-	c, err := dialZMQReq(h.zmqSocket, zmqCommandTimeout)
+// volumeLoop brings ffmpeg's volume filter to the wanted level. ffmpeg only
+// creates its control socket once it has decoded input, and only answers
+// while it is processing frames, so a command can wait for as long as the
+// track is paused. That wait has no timeout on purpose: an abandoned command
+// stays queued in ffmpeg and could override a later one. ffmpeg exiting
+// closes the socket, which ends the wait.
+func (h *Handle) volumeLoop() {
+	for {
+		select {
+		case <-h.volumeSignal:
+		case <-h.cleanupDone:
+			return
+		}
+		for {
+			want := h.volume.Load()
+			if want == h.volumeApplied.Load() {
+				break
+			}
+			err := h.sendVolume(int(want))
+			if err == nil {
+				h.volumeApplied.Store(want)
+				continue
+			}
+			if errors.Is(err, errVolumeRejected) {
+				log.Printf("audio: set volume: %v", err)
+				break
+			}
+			select {
+			case <-time.After(volumeRetryDelay):
+			case <-h.cleanupDone:
+				return
+			}
+		}
+	}
+}
+
+var errVolumeRejected = errors.New("ffmpeg rejected the volume command")
+
+func (h *Handle) sendVolume(pct int) error {
+	c, err := dialZMQReq(h.zmqSocket, zmqDialTimeout)
 	if err != nil {
 		return fmt.Errorf("connect to azmq control socket: %w", err)
 	}
@@ -468,7 +520,7 @@ func (h *Handle) SetVolume(pct int) error {
 	// (see libavfilter/f_zmq.c).
 	var code int
 	if _, err := fmt.Sscanf(reply, "%d", &code); err != nil || code != 0 {
-		return fmt.Errorf("azmq: command failed: %s", reply)
+		return fmt.Errorf("%w: %s", errVolumeRejected, reply)
 	}
 	return nil
 }

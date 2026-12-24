@@ -3,6 +3,7 @@ package audio
 import (
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -244,10 +245,11 @@ func TestPlayRealFFmpeg(t *testing.T) {
 				}
 				frames++
 				if frames == 1 {
-					if err := h.SetVolume(20); err != nil {
-						t.Fatalf("SetVolume() error = %v", err)
-					}
+					h.SetVolume(20)
 				}
+			}
+			if got := h.volumeApplied.Load(); got != 20 {
+				t.Fatalf("ffmpeg confirmed volume %d, want 20", got)
 			}
 			if err := <-h.Done(); err != nil {
 				t.Fatalf("Done() error = %v, want nil", err)
@@ -259,5 +261,96 @@ func TestPlayRealFFmpeg(t *testing.T) {
 				t.Fatalf("played %v of audio, want about %v", got, want)
 			}
 		})
+	}
+}
+
+// startZMQPeer answers one volume command on a fresh socket at path, after
+// release is closed, and reports the command.
+func startZMQPeer(t *testing.T, path string, release <-chan struct{}) <-chan string {
+	t.Helper()
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	commands := make(chan string, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		peer := &zmqReqClient{conn: conn}
+		if err := peer.handshake(); err != nil {
+			return
+		}
+		_, _, _ = peer.readFrame()
+		command, _, err := peer.readFrame()
+		if err != nil {
+			return
+		}
+		<-release
+		_ = peer.writeFrame(nil, true, false)
+		_ = peer.writeFrame([]byte("0 Success"), false, false)
+		commands <- string(command)
+	}()
+	return commands
+}
+
+func newVolumeTestHandle(t *testing.T) *Handle {
+	t.Helper()
+	h := &Handle{
+		zmqSocket:    filepath.Join(t.TempDir(), "azmq.sock"),
+		volumeSignal: make(chan struct{}, 1),
+		cleanupDone:  make(chan struct{}),
+	}
+	h.volume.Store(100)
+	h.volumeApplied.Store(100)
+	t.Cleanup(func() { close(h.cleanupDone) })
+	go h.volumeLoop()
+	return h
+}
+
+func waitForVolume(t *testing.T, h *Handle, want int32) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for h.volumeApplied.Load() != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("applied volume = %d, want %d", h.volumeApplied.Load(), want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestSetVolumeDoesNotWaitForFFmpeg(t *testing.T) {
+	h := newVolumeTestHandle(t)
+	release := make(chan struct{})
+	startZMQPeer(t, h.zmqSocket, release)
+
+	returned := make(chan struct{})
+	go func() {
+		h.SetVolume(50)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("SetVolume blocked on an ffmpeg that is not answering")
+	}
+	close(release)
+	waitForVolume(t, h, 50)
+}
+
+func TestSetVolumeBeforeSocketExists(t *testing.T) {
+	h := newVolumeTestHandle(t)
+	h.SetVolume(20)
+	time.Sleep(50 * time.Millisecond)
+
+	release := make(chan struct{})
+	close(release)
+	commands := startZMQPeer(t, h.zmqSocket, release)
+	waitForVolume(t, h, 20)
+	if got := <-commands; got != "all volume 0.200000" {
+		t.Fatalf("command = %q, want volume 0.2", got)
 	}
 }
