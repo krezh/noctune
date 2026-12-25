@@ -27,6 +27,7 @@ import (
 	"github.com/krezh/noctune/internal/config"
 	"github.com/krezh/noctune/internal/player"
 	"github.com/krezh/noctune/internal/resolve"
+	"github.com/krezh/noctune/internal/youtube"
 )
 
 var voiceStatusEndpoint = discordrest.NewEndpoint(http.MethodPut, "/channels/{channel.id}/voice-status")
@@ -379,6 +380,8 @@ func (b *Bot) handlePlay(event *events.ApplicationCommandInteractionCreate, guil
 				b.followup(event, "Search canceled.")
 			case res.EnqueueErr != nil:
 				b.followup(event, res.EnqueueErr.Error())
+			case errors.Is(res.Err, youtube.ErrAgeRestricted):
+				b.followup(event, "YouTube won't play that without an age-verified account: it's age-restricted.")
 			default:
 				b.followup(event, fmt.Sprintf("Couldn't find anything for %q.", query))
 			}

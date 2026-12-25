@@ -37,6 +37,7 @@ func TestLoadRejectsInvalidLimitsAndLogLevel(t *testing.T) {
 		{name: "queue size", key: "MAX_QUEUE_SIZE", value: "0"},
 		{name: "idle disconnect", key: "IDLE_DISCONNECT_SECONDS", value: "-1"},
 		{name: "yt-dlp processes", key: "MAX_YTDLP_PROCESSES", value: "0"},
+		{name: "missing cookies file", key: "YTDLP_COOKIES_FILE", value: "/nonexistent/cookies.txt"},
 		{name: "audio cache", key: "CACHE_MAX_BYTES", value: "-1"},
 		{name: "avatar cache", key: "AVATAR_CACHE_MAX_BYTES", value: "-1"},
 		{name: "log level", key: "LOG_LEVEL", value: "verbose"},

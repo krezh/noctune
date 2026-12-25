@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/caarlos0/env/v11"
@@ -53,6 +54,9 @@ type Config struct {
 	FFmpegPath            string `env:"FFMPEG_PATH" envDefault:"ffmpeg"`
 	YtDlpPath             string `env:"YTDLP_PATH" envDefault:"yt-dlp"`
 	MaxYtDlpProcesses     int    `env:"MAX_YTDLP_PROCESSES" envDefault:"8"`
+	// YtDlpCookiesFile holds a YouTube account's cookies (Netscape format),
+	// used only to play age-restricted videos.
+	YtDlpCookiesFile string `env:"YTDLP_COOKIES_FILE"`
 	// CacheDir stores playback history and downloaded audio. CacheMaxBytes
 	// bounds only retained audio; zero disables audio caching.
 	CacheDir            string `env:"CACHE_DIR" envDefault:"/tmp/noctune-cache"`
@@ -79,6 +83,13 @@ func Load() (*Config, error) {
 	}
 	if cfg.MaxYtDlpProcesses <= 0 {
 		return nil, fmt.Errorf("MAX_YTDLP_PROCESSES must be greater than 0")
+	}
+	if cfg.YtDlpCookiesFile != "" {
+		f, err := os.Open(cfg.YtDlpCookiesFile)
+		if err != nil {
+			return nil, fmt.Errorf("YTDLP_COOKIES_FILE is not readable: %w", err)
+		}
+		_ = f.Close()
 	}
 	if cfg.CacheMaxBytes < 0 {
 		return nil, fmt.Errorf("CACHE_MAX_BYTES must be at least 0")

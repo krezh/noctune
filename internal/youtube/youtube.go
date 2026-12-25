@@ -37,6 +37,9 @@ type Options struct {
 	CacheDir      string
 	CacheMaxBytes int64
 	MaxProcesses  int
+	// CookiesFile is a Netscape-format cookie file for a YouTube account,
+	// used only for videos that fail as age-restricted. Empty disables it.
+	CookiesFile string
 }
 
 type Client struct {
@@ -44,6 +47,7 @@ type Client struct {
 	cacheDir      string
 	cacheMaxBytes int64
 	processTokens chan struct{}
+	cookiesFile   string
 	cacheMu       sync.Mutex
 
 	dlMu      sync.Mutex
@@ -64,6 +68,7 @@ func New(opts Options) *Client {
 		cacheDir:      opts.CacheDir,
 		cacheMaxBytes: opts.CacheMaxBytes,
 		processTokens: make(chan struct{}, opts.MaxProcesses),
+		cookiesFile:   opts.CookiesFile,
 		downloads:     make(map[string]*download),
 		linger:        downloadLinger,
 	}
@@ -249,9 +254,14 @@ func (c *Client) ResolvePlaylist(ctx context.Context, playlistURL string) ([]*Re
 	return out, nil
 }
 
-// Search returns metadata for the top result of a free-text query.
+// Search returns metadata for the top result of a free-text query, or the
+// next playable one if that is age-restricted.
 func (c *Client) Search(ctx context.Context, query string) (*Result, error) {
-	return c.run(ctx, "ytsearch1:"+query)
+	res, err := c.run(ctx, "ytsearch1:"+query)
+	if errors.Is(err, ErrAgeRestricted) {
+		return c.searchFallback(ctx, query)
+	}
+	return res, err
 }
 
 // SearchList returns up to n lightweight results for a free-text query,
@@ -412,13 +422,23 @@ func (c *Client) enforceCacheLimitLocked() error {
 }
 
 func (c *Client) run(ctx context.Context, target string) (*Result, error) {
-	stdout, err := c.output(ctx, 20*time.Second, fmt.Sprintf("lookup %q", target),
+	args := []string{
 		"-j",
 		"--no-playlist",
 		"--skip-download",
 		"--js-runtimes", jsRuntime,
-		target,
-	)
+	}
+	what := fmt.Sprintf("lookup %q", target)
+	stdout, err := c.output(ctx, 20*time.Second, what, append(args, target)...)
+	if errors.Is(err, ErrAgeRestricted) && c.cookiesFile != "" {
+		cookies, remove, cerr := c.cookieArgs()
+		if cerr != nil {
+			return nil, errors.Join(err, cerr)
+		}
+		defer remove()
+		args = append(args, cookies...)
+		stdout, err = c.output(ctx, 20*time.Second, what+" with cookies", append(args, target)...)
+	}
 	if err != nil {
 		return nil, err
 	}

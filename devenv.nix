@@ -49,6 +49,7 @@
           -e LOG_LEVEL \
           -e FFMPEG_PATH \
           -e YTDLP_PATH \
+          -e YTDLP_COOKIES_FILE \
           -e CACHE_DIR \
           -e CACHE_MAX_BYTES \
           -e AVATAR_CACHE_MAX_BYTES \

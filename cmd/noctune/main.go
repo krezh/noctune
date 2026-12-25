@@ -61,6 +61,7 @@ func run(ctx context.Context) error {
 		CacheDir:      cfg.CacheDir,
 		CacheMaxBytes: cfg.CacheMaxBytes,
 		MaxProcesses:  cfg.MaxYtDlpProcesses,
+		CookiesFile:   cfg.YtDlpCookiesFile,
 	})
 	spClient := spotify.New(ctx, cfg.SpotifyClientID, cfg.SpotifyClientSecret)
 	resolver := resolve.New(spClient, ytClient)

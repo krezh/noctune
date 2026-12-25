@@ -102,42 +102,77 @@ func (c *Client) startDownload(watchURL, finalPath string, release func()) (*dow
 	}
 
 	dctx, cancel := context.WithCancel(context.Background())
-	cmd := c.command(dctx,
+	p, err := c.startStream(dctx, watchURL)
+	if err != nil {
+		cancel()
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+		return nil, err
+	}
+
+	d := &download{c: c, key: watchURL, path: file.Name(), finalPath: finalPath, cancel: cancel}
+	d.cond = sync.NewCond(&d.mu)
+	go d.run(dctx, p, file, release)
+	return d, nil
+}
+
+// streamProcess is a yt-dlp run writing a track's audio to stdout.
+type streamProcess struct {
+	cmd    *exec.Cmd
+	stdout io.Reader
+	stderr bytes.Buffer
+}
+
+func (c *Client) startStream(ctx context.Context, watchURL string, extra ...string) (*streamProcess, error) {
+	args := append([]string{
 		"--js-runtimes", jsRuntime,
 		"-f", "bestaudio/best",
 		"-o", "-",
 		"--no-playlist",
 		"--quiet",
-		watchURL,
-	)
-	stdout, err := cmd.StdoutPipe()
+	}, extra...)
+	p := &streamProcess{cmd: c.command(ctx, append(args, watchURL)...)}
+	stdout, err := p.cmd.StdoutPipe()
 	if err != nil {
-		cancel()
-		_ = file.Close()
-		_ = os.Remove(file.Name())
 		return nil, fmt.Errorf("yt-dlp stdout pipe: %w", err)
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		cancel()
-		_ = file.Close()
-		_ = os.Remove(file.Name())
+	p.stdout = stdout
+	p.cmd.Stderr = &p.stderr
+	if err := p.cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start yt-dlp stream: %w", err)
 	}
-
-	d := &download{c: c, key: watchURL, path: file.Name(), finalPath: finalPath, cancel: cancel}
-	d.cond = sync.NewCond(&d.mu)
-	go d.run(dctx, cmd, stdout, &stderr, file, release)
-	return d, nil
+	return p, nil
 }
 
-func (d *download) run(ctx context.Context, cmd *exec.Cmd, stdout io.Reader, stderr *bytes.Buffer, file *os.File, release func()) {
+func (d *download) run(ctx context.Context, p *streamProcess, file *os.File, release func()) {
 	defer release()
+	err := d.fetch(ctx, p, file)
+	if errors.Is(err, ErrAgeRestricted) && d.c.cookiesFile != "" && d.size == 0 {
+		err = d.fetchWithCookies(ctx, file)
+	}
+	_ = file.Close()
+	d.finish(err)
+}
+
+func (d *download) fetchWithCookies(ctx context.Context, file *os.File) error {
+	cookies, remove, err := d.c.cookieArgs()
+	if err != nil {
+		return errors.Join(ErrAgeRestricted, err)
+	}
+	defer remove()
+	p, err := d.c.startStream(ctx, d.key, cookies...)
+	if err != nil {
+		return err
+	}
+	return d.fetch(ctx, p, file)
+}
+
+// fetch copies p's output to file until it exits and returns why it failed.
+func (d *download) fetch(ctx context.Context, p *streamProcess, file *os.File) error {
 	buf := make([]byte, 64*1024)
 	var writeErr error
 	for {
-		n, err := stdout.Read(buf)
+		n, err := p.stdout.Read(buf)
 		if n > 0 && writeErr == nil {
 			if _, werr := file.Write(buf[:n]); werr != nil {
 				writeErr = fmt.Errorf("write download: %w", werr)
@@ -153,21 +188,20 @@ func (d *download) run(ctx context.Context, cmd *exec.Cmd, stdout io.Reader, std
 			break
 		}
 	}
-	waitErr := cmd.Wait()
-	_ = file.Close()
-
-	var err error
+	waitErr := p.cmd.Wait()
 	switch {
 	case writeErr != nil:
-		err = writeErr
+		return writeErr
 	case ctx.Err() != nil:
-		err = ctx.Err()
-	case waitErr != nil && stderr.Len() > 0:
-		err = fmt.Errorf("yt-dlp: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
+		return ctx.Err()
 	case waitErr != nil:
-		err = fmt.Errorf("yt-dlp: %w", waitErr)
+		return commandError(ctx, "stream", waitErr, strings.TrimSpace(p.stderr.String()))
 	}
+	return nil
+}
 
+// finish publishes a successful download to the cache and wakes its readers.
+func (d *download) finish(err error) {
 	published := false
 	if err == nil && d.finalPath != "" {
 		if ferr := d.c.finalizeCache(d.path, d.finalPath); ferr != nil {

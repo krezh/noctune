@@ -49,13 +49,16 @@ func (c *Client) output(ctx context.Context, timeout time.Duration, what string,
 
 // commandError describes a failed yt-dlp run. A killed process only reports
 // "signal: killed", so if the caller gave up, that is returned instead, for
-// errors.Is to recognize.
+// errors.Is to recognize. Age-restricted videos match ErrAgeRestricted.
 func commandError(caller context.Context, what string, err error, stderr string) error {
 	if caller.Err() != nil {
 		return fmt.Errorf("yt-dlp %s: %w", what, caller.Err())
 	}
 	if stderr == "" {
 		return fmt.Errorf("yt-dlp %s: %w", what, err)
+	}
+	if isAgeRestricted(stderr) {
+		return fmt.Errorf("yt-dlp %s: %w: %w: %s", what, ErrAgeRestricted, err, stderr)
 	}
 	return fmt.Errorf("yt-dlp %s: %w: %s", what, err, stderr)
 }
