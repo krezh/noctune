@@ -7,6 +7,18 @@
 * **web:** derive page titles and favicon from the Discord bot profile
 * **player:** persist complete playback history in SQLite with paginated browsing
 
+## [0.5.1](https://github.com/krezh/noctune/compare/0.5.0...0.5.1) (2026-12-28)
+
+
+### Features
+
+* **youtube:** play or work around age-restricted videos ([994dee8](https://github.com/krezh/noctune/commit/994dee8c7d97dcf3ed3810afad626ffdbf4aea43))
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/thomas-vilte/dave-go (v0.6.1 ➔ v0.6.2) ([#64](https://github.com/krezh/noctune/issues/64)) ([90fe882](https://github.com/krezh/noctune/commit/90fe882bc738c920a61aaae6b85383187efce3f5))
+
 ## [0.5.0](https://github.com/krezh/noctune/compare/0.4.2...0.5.0) (2026-12-24)
 
 
